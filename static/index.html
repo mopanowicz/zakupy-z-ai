@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Zakupy Domowe — Listy zakupów wg lokalizacji</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10.5L12 3l9 7.5"></path>
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path>
+            <path d="M9 15l2 2 4-4"></path>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>Zakupy Domowe</h1>
+        </div>
+      </div>
+
+      <div class="lists-bar" role="region" aria-label="Listy zakupów">
+        <div id="list-tabs" class="list-tabs" role="tablist" aria-label="Wybierz listę zakupów"></div>
+        <div class="lists-actions">
+          <button id="btn-new-list" type="button" class="btn btn-primary btn-sm" title="Utwórz nową listę zakupów">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+            <span>Nowa lista</span>
+          </button>
+          <button id="btn-manage-lists" type="button" class="btn btn-ghost btn-sm" title="Zmień nazwę, kolejność lub usuń listy">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+            <span>Zarządzaj</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="workspace-empty" class="workspace-empty hidden">
+      <div class="empty-card">
+        <h2>Brak list zakupów</h2>
+        <p>Utwórz pierwszą listę zakupów, aby zaznaczać artykuły według ich lokalizacji w domu.</p>
+        <button id="btn-empty-new-list" type="button" class="btn btn-primary">Utwórz listę zakupów</button>
+      </div>
+    </main>
+
+    <main id="workspace" class="workspace" aria-label="Przestrzeń robocza listy zakupów">
+      <!-- Kolumna 1: Lokalizacje w domu -->
+      <section class="column" id="col-locations" aria-labelledby="heading-locations">
+        <div class="column-header">
+          <div class="column-title-row">
+            <h2 id="heading-locations">Lokalizacje w domu</h2>
+            <span id="locations-count" class="count-pill">0</span>
+          </div>
+          <p class="column-subtitle">Miejsca, w których przechowujesz artykuły</p>
+          <form id="form-add-location" class="quick-add-form" autocomplete="off">
+            <input
+              id="input-new-location"
+              type="text"
+              maxlength="200"
+              placeholder="Np. Szafka nad zlewem, Lodówka…"
+              aria-label="Nazwa nowej lokalizacji"
+            >
+            <button type="submit" class="btn btn-primary btn-icon-text" title="Dodaj lokalizację">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+            </button>
+          </form>
+        </div>
+        <div id="locations-list" class="column-body" role="listbox" aria-label="Lista lokalizacji w domu"></div>
+      </section>
+
+      <!-- Kolumna 2: Artykuły w wybranej lokalizacji -->
+      <section class="column" id="col-articles" aria-labelledby="heading-articles">
+        <div class="column-header">
+          <div class="column-title-row">
+            <h2 id="heading-articles">Artykuły</h2>
+            <span id="articles-count" class="count-pill">0</span>
+          </div>
+          <p id="active-location-subtitle" class="column-subtitle">Wybierz lokalizację po lewej</p>
+          <form id="form-add-article" class="quick-add-form" autocomplete="off">
+            <input
+              id="input-new-article"
+              type="text"
+              maxlength="200"
+              placeholder="Dodaj artykuł do tej lokalizacji…"
+              aria-label="Nazwa nowego artykułu"
+              disabled
+            >
+            <button id="btn-add-article" type="submit" class="btn btn-primary btn-icon-text" title="Dodaj artykuł" disabled>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+            </button>
+          </form>
+        </div>
+        <div id="articles-list" class="column-body" aria-label="Lista artykułów w wybranej lokalizacji"></div>
+      </section>
+
+      <!-- Kolumna 3: Lista statyczna zaznaczonych artykułów -->
+      <section class="column column-summary" id="col-selected" aria-labelledby="heading-selected">
+        <div class="column-header">
+          <div class="column-title-row">
+            <h2 id="heading-selected">Zaznaczone artykuły</h2>
+            <div class="header-right-group">
+              <span id="selected-count" class="count-pill count-pill-accent">0</span>
+              <button id="btn-clear-selections" type="button" class="btn btn-ghost btn-xs" title="Odznacz wszystkie artykuły na tej liście" disabled>
+                Wyczyść
+              </button>
+            </div>
+          </div>
+          <p id="selected-subtitle" class="column-subtitle">Podsumowanie ze wszystkich lokalizacji</p>
+        </div>
+        <div id="selected-list" class="column-body static-summary-body" aria-live="polite"></div>
+      </section>
+
+      <!-- Kolumna 4: Wieloliniowe pole tekstowe na rzeczy spoza listy -->
+      <section class="column column-notes" id="col-notes" aria-labelledby="heading-notes">
+        <div class="column-header">
+          <div class="column-title-row">
+            <h2 id="heading-notes">Poza listą</h2>
+            <span id="notes-status" class="save-status" aria-live="polite">Zapisano</span>
+          </div>
+          <p class="column-subtitle">Dopisz rzeczy, których nie ma w katalogu domowym</p>
+        </div>
+        <div class="column-body notes-body">
+          <textarea
+            id="extra-notes"
+            class="notes-textarea"
+            spellcheck="true"
+            aria-label="Dodatkowe artykuły spoza listy"
+            placeholder="Wpisz dodatkowe rzeczy (np. po jednej w linii):&#10;Baterie AA&#10;Żarówka E27&#10;Taśma malarska"
+          ></textarea>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal ogólny (edycja / nowa lista / potwierdzenie / zarządzanie listami) -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Tytuł</h3>
+        <button id="modal-close" type="button" class="icon-btn" aria-label="Zamknij">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+        </button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="assertive"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

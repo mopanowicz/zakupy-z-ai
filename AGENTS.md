@@ -1,0 +1,126 @@
+# AGENTS.md — Zakupy Domowe
+
+Ten plik opisuje wymagania domenowe, architekturę, konwencje oraz zasady pracy dla agentów rozwijających projekt **Zakupy Domowe**.
+
+## 1. Cel projektu i zasady domenowe
+
+**Zakupy Domowe** to lokalna aplikacja webowa do zarządzania listami zakupów w oparciu o lokalizacje artykułów w domu (np. *Szafka nad zlewem*, *Spiżarka*, *Lodówka*, *Zamrażarka*, *Na zamrażarce*).
+
+### Terminologia (obowiązująca)
+- **Interfejs użytkownika (język polski)**:
+  - Pojedynczy obiekt kupowany/przechowywany w domu nazywamy zawsze **Artykuł** (l. mn. **Artykuły**) — nie używać słów *item*, *zakup* ani *produkt*.
+  - Miejsca przechowywania w domu: **Lokalizacja / Lokalizacje w domu**.
+  - Lista zakupowa: **Lista zakupów**.
+  - Statyczne podsumowanie zaznaczonych pozycji: **Zaznaczone artykuły**.
+  - Pole na dopiski spoza katalogu: **Poza listą**.
+- **Kod, baza danych i API (język angielski)**:
+  - `shopping_lists` / `list`, `locations` / `location`, `articles` / `article`, `list_selections` / `selections`, `extra_notes`.
+
+### Model danych — wspólny katalog, niezależne listy
+- Katalog **lokalizacji w domu** oraz przypisanych do nich **artykułów** jest **wspólny** dla całej aplikacji. Każdy artykuł należy do dokładnie jednej lokalizacji (`articles.location_id`).
+- Każda **lista zakupów** przechowuje niezależnie:
+  - własny zbiór zaznaczonych artykułów (`list_selections`),
+  - własną treść wieloliniowego pola tekstowego (`shopping_lists.extra_notes`).
+- Świeża baza danych powinna zawierać wyłącznie jedną pustą listę startową (`Lista główna`), bez przykładowych/fikcyjnych lokalizacji ani artykułów.
+
+## 2. Wymagania interfejsu (niezmienniki UX)
+
+Podczas pracy z wybraną listą zakupów główna przestrzeń robocza prezentuje **4 kolumny od lewej**:
+
+1. **Lokalizacje w domu** (`#col-locations`):
+   - Lista miejsc w domu z licznikiem `zaznaczone/wszystkie` dla aktywnej listy.
+   - Szybkie dodawanie nowej lokalizacji, wybór aktywnej lokalizacji, edycja nazwy, usuwanie (z potwierdzeniem i informacją o kaskadowym usunięciu artykułów) oraz zmiana kolejności (drag & drop i przyciski ↑/↓).
+2. **Artykuły** (`#col-articles`):
+   - Lista artykułów przypisanych do aktualnie wybranej lokalizacji.
+   - Każdy artykuł posiada checkbox oznaczający chęć zakupu na bieżącej liście zakupów.
+   - Szybkie dodawanie artykułu do aktywnej lokalizacji, edycja (zmiana nazwy i opcjonalne przeniesienie do innej lokalizacji), usuwanie (z potwierdzeniem) oraz zmiana kolejności (drag & drop i przyciski ↑/↓).
+3. **Zaznaczone artykuły** (`#col-selected`):
+   - **Statyczna** (tylko do odczytu) lista wszystkich zaznaczonych artykułów ze wszystkich lokalizacji na bieżącej liście zakupów.
+   - Pogrupowana według lokalizacji z zachowaniem aktualnej kolejności lokalizacji i artykułów.
+   - Nagłówek udostępnia licznik oraz przycisk `Wyczyść` (odznaczenie wszystkich artykułów na bieżącej liście po potwierdzeniu).
+4. **Poza listą** (`#col-notes`):
+   - Wieloliniowe pole tekstowe (`<textarea id="extra-notes">`) pozwalające dopisać rzeczy spoza katalogu domowego.
+   - Automatyczny zapis (debounce + natychmiastowy zapis przy `blur`, zmianie widoczności karty oraz przed przełączeniem na inną listę) ze wskaźnikiem statusu (`Zapisano` / `Zapisywanie…` / `Błąd zapisu`).
+
+**Górny pasek** udostępnia przełączanie list zakupów (zakładki z licznikiem zaznaczonych artykułów i zmianą kolejności przez drag & drop), tworzenie nowej listy (`Nowa lista`) oraz modal `Zarządzaj` (zmiana nazwy, kolejności ↑/↓ i usuwanie list).
+
+## 3. Stos technologiczny i struktura plików
+
+Projekt nie używa zewnętrznych pakietów ani narzędzi budowania — działa w pełni lokalnie i offline na **Python 3** (wyłącznie biblioteka standardowa) i czystym **HTML/CSS/JS**.
+
+```text
+.
+├── AGENTS.md           # Niniejszy dokument dla agentów
+├── README.md           # Instrukcja uruchomienia i testów dla użytkownika
+├── requirements.md     # Pierwotne wymagania użytkownika
+├── db.py               # Warstwa persystencji SQLite (ShoppingDB, schemat, walidacja)
+├── server.py           # Lokalny serwer HTTP (ThreadingHTTPServer) + REST API + pliki statyczne
+├── static/
+│   ├── index.html      # Struktura 4-kolumnowego interfejsu i modali
+│   ├── styles.css      # Style (bez zewnętrznych fontów/CDN, układ 4-kolumnowy + RWD)
+│   └── app.js          # Logika frontendowa, stan, API, drag & drop, autozapis notatek
+└── tests/
+    └── test_app.py     # Testy jednostkowe SQLite i integracyjne HTTP API (unittest)
+```
+
+Plik bazy danych `zakupy.db` (oraz ewentualne `zakupy.db-wal`, `zakupy.db-shm`) jest tworzony w katalogu roboczym w czasie działania aplikacji — nie należy go commitować ani zaśmiecać danymi testowymi.
+
+## 4. Schemat bazy danych (`db.py`)
+
+SQLite działa w trybie `WAL` z wymuszonym `PRAGMA foreign_keys = ON`:
+- `shopping_lists (id, name, extra_notes, sort_order, created_at, updated_at)`
+- `locations (id, name, sort_order, created_at)`
+- `articles (id, location_id -> locations.id ON DELETE CASCADE, name, sort_order, created_at)`
+- `list_selections (list_id -> shopping_lists.id ON DELETE CASCADE, article_id -> articles.id ON DELETE CASCADE, selected_at, PRIMARY KEY (list_id, article_id))`
+
+Błędy domenowe z `db.py`:
+- `ValidationError` → HTTP `400 Bad Request`
+- `NotFoundError` → HTTP `404 Not Found`
+
+## 5. Kontrakt REST API (`server.py`)
+
+- `GET /api/state` — zwraca pełny stan `{ lists, locations, articles, selections }`.
+- **Listy zakupów**:
+  - `POST /api/lists` `{ name }` → `201`
+  - `PATCH /api/lists/<id>` `{ name?, extra_notes? }` → `200`
+  - `DELETE /api/lists/<id>` → `204`
+  - `POST /api/lists/reorder` `{ ids: number[] }` → `200`
+  - `POST /api/lists/<id>/selections/toggle` `{ article_id, checked }` → `200`
+  - `DELETE /api/lists/<id>/selections` → `204`
+- **Lokalizacje**:
+  - `POST /api/locations` `{ name }` → `201`
+  - `PATCH /api/locations/<id>` `{ name }` → `200`
+  - `DELETE /api/locations/<id>` → `204`
+  - `POST /api/locations/reorder` `{ ids: number[] }` → `200`
+- **Artykuły**:
+  - `POST /api/articles` `{ location_id, name }` → `201`
+  - `PATCH /api/articles/<id>` `{ name?, location_id? }` → `200`
+  - `DELETE /api/articles/<id>` → `204`
+  - `POST /api/articles/reorder` `{ location_id, ids: number[] }` → `200`
+
+Wszystkie endpointy `reorder` wymagają przekazania dokładnego, pozbawionego duplikatów zbioru wszystkich istniejących ID w danym zakresie.
+
+## 6. Zasady rozwoju i bezpieczeństwa
+
+1. **Zero zewnętrznych zależności**: nie wprowadzać zewnętrznych bibliotek Pythona, Node.js ani zasobów CDN (fonty, ikony) bez wyraźnej prośby użytkownika.
+2. **Bezpieczeństwo frontendu**: w `static/app.js` nie renderować danych użytkownika przez `innerHTML` — używać wyłącznie `document.createElement`, `textContent` i bezpiecznych właściwości DOM.
+3. **Bezpieczeństwo serwera**: zachować ochronę przed path traversal przy serwowaniu plików z `static/` oraz limit rozmiaru body (`MAX_BODY_BYTES`).
+4. **Spójność stanu notatek**: przed przełączeniem aktywnej listy lub zamknięciem widoku zawsze wykonać `flushPendingNotes()`, a przed usunięciem aktywnej listy anulować zaległy timer zapisu dla usuwanej listy.
+5. **Komunikaty po polsku**: wszystkie etykiety UI, placeholdery, toasty oraz komunikaty błędów walidacji w `db.py` i `server.py` pisać po polsku, używając terminu **Artykuł / Artykuły**.
+6. **Czysta baza podczas testów ręcznych**: do ręcznego uruchamiania w celach testowych używać osobnej bazy w `/tmp` (np. `python3 server.py --port 8765 --db /tmp/zakupy_test.db`), aby nie zanieczyszczać `zakupy.db` w workspace.
+
+## 7. Komendy uruchomienia i weryfikacji
+
+- **Uruchomienie aplikacji**:
+  ```bash
+  python3 server.py
+  ```
+- **Uruchomienie z własnym portem/bazą**:
+  ```bash
+  python3 server.py --host 127.0.0.1 --port 8080 --db /tmp/zakupy_test.db
+  ```
+- **Uruchomienie testów automatycznych** (wymagane po każdej zmianie w `db.py` lub `server.py`):
+  ```bash
+  python3 -m unittest discover -s tests -v
+  ```
+- Przy zmianach w `static/index.html` lub `static/app.js` należy zweryfikować zgodność wszystkich identyfikatorów pobieranych przez `document.getElementById(...)` oraz przejść podstawowy przepływ w przeglądarce (dodanie lokalizacji i artykułów, zaznaczenie checkboxów, podgląd kolumny statycznej, zapis pola `Poza listą`, przełączenie listy i odświeżenie strony).
