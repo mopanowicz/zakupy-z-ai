@@ -56,6 +56,7 @@ Projekt nie używa zewnętrznych pakietów ani narzędzi budowania — działa w
 ├── db.py               # Warstwa persystencji SQLite (ShoppingDB, schemat, walidacja)
 ├── server.py           # Lokalny serwer HTTP (ThreadingHTTPServer) + REST API + pliki statyczne
 ├── static/
+│   ├── favicon.ico     # Ikona karty przeglądarki (16/32/48 px) oparta na .brand-icon
 │   ├── index.html      # Struktura 4-kolumnowego interfejsu i modali
 │   ├── styles.css      # Style (bez zewnętrznych fontów/CDN, układ 4-kolumnowy + RWD)
 │   └── app.js          # Logika frontendowa, stan, API, drag & drop, autozapis notatek

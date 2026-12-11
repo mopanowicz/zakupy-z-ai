@@ -156,10 +156,16 @@ class TestShoppingHTTPAPI(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Zakupy Domowe", html)
         self.assertIn("Lokalizacje w domu", html)
+        self.assertIn('href="/favicon.ico"', html)
 
         status_js, js = self._request("GET", "/app.js")
         self.assertEqual(status_js, 200)
         self.assertIn("/api/state", js)
+
+        with urlopen(f"{self.base_url}/favicon.ico", timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            ico_bytes = resp.read()
+            self.assertTrue(ico_bytes.startswith(b"\x00\x00\x01\x00"))
 
     def test_end_to_end_api_workflow(self) -> None:
         status, state = self._request("GET", "/api/state")
