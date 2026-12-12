@@ -183,7 +183,12 @@ class ShoppingRequestHandler(BaseHTTPRequestHandler):
         if m and method == "POST":
             list_id = int(m.group(1))
             body = self._read_json_body()
-            db.set_selection(list_id, body.get("article_id"), body.get("checked"))
+            db.set_selection(
+                list_id,
+                body.get("article_id"),
+                body.get("checked"),
+                variant_id=body.get("variant_id") if "variant_id" in body else UNSET,
+            )
             self._send_json(HTTPStatus.OK, {"ok": True})
             return
 
@@ -261,6 +266,20 @@ class ShoppingRequestHandler(BaseHTTPRequestHandler):
             )
             self._send_json(HTTPStatus.OK, {"ok": True})
             return
+
+        m = re.fullmatch(r"/api/articles/(\d+)/variants", path)
+        if m:
+            article_id = int(m.group(1))
+            if method == "POST":
+                body = self._read_json_body()
+                created = db.create_article_variant(article_id, body.get("label"))
+                self._send_json(HTTPStatus.CREATED, created)
+                return
+            if method == "PUT":
+                body = self._read_json_body()
+                updated = db.sync_article_variants(article_id, body.get("variants"))
+                self._send_json(HTTPStatus.OK, {"variants": updated})
+                return
 
         # Shops collection
         if path == "/api/shops" and method == "POST":
@@ -341,6 +360,9 @@ class ShoppingRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self._dispatch("POST")
+
+    def do_PUT(self) -> None:
+        self._dispatch("PUT")
 
     def do_PATCH(self) -> None:
         self._dispatch("PATCH")

@@ -96,13 +96,24 @@ class ShoppingDB:
                     FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS article_variants (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    article_id INTEGER NOT NULL,
+                    label TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE
+                );
+
                 CREATE TABLE IF NOT EXISTS list_selections (
                     list_id INTEGER NOT NULL,
                     article_id INTEGER NOT NULL,
+                    variant_id INTEGER DEFAULT NULL,
                     selected_at TEXT NOT NULL,
                     PRIMARY KEY (list_id, article_id),
                     FOREIGN KEY (list_id) REFERENCES shopping_lists(id) ON DELETE CASCADE,
-                    FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE
+                    FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE,
+                    FOREIGN KEY (variant_id) REFERENCES article_variants(id) ON DELETE SET NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS article_shelves (
@@ -117,6 +128,8 @@ class ShoppingDB:
 
                 CREATE INDEX IF NOT EXISTS idx_articles_location_order
                     ON articles(location_id, sort_order, id);
+                CREATE INDEX IF NOT EXISTS idx_article_variants_order
+                    ON article_variants(article_id, sort_order, id);
                 CREATE INDEX IF NOT EXISTS idx_locations_order
                     ON locations(sort_order, id);
                 CREATE INDEX IF NOT EXISTS idx_lists_order
@@ -141,6 +154,19 @@ class ShoppingDB:
                     """
                     ALTER TABLE shopping_lists
                     ADD COLUMN shop_id INTEGER DEFAULT NULL REFERENCES shops(id) ON DELETE SET NULL
+                    """
+                )
+
+            # Migrate existing databases created before variant_id was added to list_selections.
+            sel_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(list_selections)").fetchall()
+            }
+            if "variant_id" not in sel_cols:
+                conn.execute(
+                    """
+                    ALTER TABLE list_selections
+                    ADD COLUMN variant_id INTEGER DEFAULT NULL REFERENCES article_variants(id) ON DELETE SET NULL
                     """
                 )
 
@@ -200,8 +226,18 @@ class ShoppingDB:
                 ).fetchall()
             ]
             selection_rows = conn.execute(
-                "SELECT list_id, article_id FROM list_selections"
+                "SELECT list_id, article_id, variant_id FROM list_selections"
             ).fetchall()
+            article_variants = [
+                dict(row)
+                for row in conn.execute(
+                    """
+                    SELECT id, article_id, label, sort_order, created_at
+                    FROM article_variants
+                    ORDER BY article_id ASC, sort_order ASC, id ASC
+                    """
+                ).fetchall()
+            ]
             shops = [
                 dict(row)
                 for row in conn.execute(
@@ -227,9 +263,16 @@ class ShoppingDB:
             ).fetchall()
 
         selections: dict[str, list[int]] = {str(item["id"]): [] for item in lists}
+        selection_variants: dict[str, dict[str, int]] = {
+            str(item["id"]): {} for item in lists
+        }
         for row in selection_rows:
             key = str(row["list_id"])
             selections.setdefault(key, []).append(row["article_id"])
+            if row["variant_id"] is not None:
+                selection_variants.setdefault(key, {})[str(row["article_id"])] = row[
+                    "variant_id"
+                ]
 
         article_shelves: dict[str, dict[str, int]] = {
             str(shop["id"]): {} for shop in shops
@@ -244,7 +287,9 @@ class ShoppingDB:
             "lists": lists,
             "locations": locations,
             "articles": articles,
+            "article_variants": article_variants,
             "selections": selections,
+            "selection_variants": selection_variants,
             "shops": shops,
             "shelves": shelves,
             "article_shelves": article_shelves,
@@ -352,11 +397,21 @@ class ShoppingDB:
                     (idx, list_id),
                 )
 
-    def set_selection(self, list_id: int, article_id: Any, checked: Any) -> None:
+    def set_selection(
+        self,
+        list_id: int,
+        article_id: Any,
+        checked: Any,
+        *,
+        variant_id: Any = UNSET,
+    ) -> None:
         if not isinstance(article_id, int) or isinstance(article_id, bool):
             raise ValidationError("Nieprawidłowy identyfikator artykułu.")
         if not isinstance(checked, bool):
             raise ValidationError("Pole 'checked' musi być wartością logiczną.")
+        if variant_id is not UNSET and variant_id is not None:
+            if not isinstance(variant_id, int) or isinstance(variant_id, bool):
+                raise ValidationError("Nieprawidłowy identyfikator wariantu.")
 
         with self._connect() as conn:
             list_exists = conn.execute(
@@ -372,13 +427,35 @@ class ShoppingDB:
                 raise NotFoundError("Nie znaleziono wskazanego artykułu.")
 
             if checked:
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO list_selections (list_id, article_id, selected_at)
-                    VALUES (?, ?, ?)
-                    """,
-                    (list_id, article_id, _utc_now()),
-                )
+                if variant_id is not UNSET:
+                    if variant_id is not None:
+                        var_row = conn.execute(
+                            "SELECT article_id FROM article_variants WHERE id = ?",
+                            (variant_id,),
+                        ).fetchone()
+                        if not var_row:
+                            raise NotFoundError("Nie znaleziono wskazanego wariantu artykułu.")
+                        if var_row["article_id"] != article_id:
+                            raise ValidationError(
+                                "Wybrany wariant nie należy do wskazanego artykułu."
+                            )
+                    conn.execute(
+                        """
+                        INSERT INTO list_selections (list_id, article_id, variant_id, selected_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(list_id, article_id)
+                        DO UPDATE SET variant_id = excluded.variant_id, selected_at = excluded.selected_at
+                        """,
+                        (list_id, article_id, variant_id, _utc_now()),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO list_selections (list_id, article_id, variant_id, selected_at)
+                        VALUES (?, ?, NULL, ?)
+                        """,
+                        (list_id, article_id, _utc_now()),
+                    )
             else:
                 conn.execute(
                     "DELETE FROM list_selections WHERE list_id = ? AND article_id = ?",
@@ -573,6 +650,124 @@ class ShoppingDB:
                     "UPDATE articles SET sort_order = ? WHERE id = ? AND location_id = ?",
                     (idx, article_id, location_id),
                 )
+
+    # --- Article Variants ---
+
+    def create_article_variant(self, article_id: int, label: Any) -> dict[str, Any]:
+        cleaned = self._clean_name(label, "Nazwa wariantu")
+        now = _utc_now()
+        with self._connect() as conn:
+            art_exists = conn.execute(
+                "SELECT 1 FROM articles WHERE id = ?", (article_id,)
+            ).fetchone()
+            if not art_exists:
+                raise NotFoundError("Nie znaleziono wskazanego artykułu.")
+            dup = conn.execute(
+                "SELECT 1 FROM article_variants WHERE article_id = ? AND label = ?",
+                (article_id, cleaned),
+            ).fetchone()
+            if dup:
+                raise ValidationError(f"Wariant „{cleaned}” już istnieje dla tego artykułu.")
+            next_order = conn.execute(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM article_variants WHERE article_id = ?",
+                (article_id,),
+            ).fetchone()[0]
+            cur = conn.execute(
+                """
+                INSERT INTO article_variants (article_id, label, sort_order, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (article_id, cleaned, next_order, now),
+            )
+            row = conn.execute(
+                """
+                SELECT id, article_id, label, sort_order, created_at
+                FROM article_variants WHERE id = ?
+                """,
+                (cur.lastrowid,),
+            ).fetchone()
+        return dict(row)
+
+    def sync_article_variants(
+        self, article_id: int, variants: Any
+    ) -> list[dict[str, Any]]:
+        if not isinstance(variants, list):
+            raise ValidationError("Pole 'variants' musi być listą wariantów.")
+
+        normalized: list[tuple[int | None, str]] = []
+        seen_labels: set[str] = set()
+        seen_ids: set[int] = set()
+        for entry in variants:
+            if not isinstance(entry, dict):
+                raise ValidationError("Każdy wariant musi być obiektem z polem 'label'.")
+            label = self._clean_name(entry.get("label"), "Nazwa wariantu")
+            if label in seen_labels:
+                raise ValidationError(f"Zduplikowany wariant: „{label}”.")
+            seen_labels.add(label)
+
+            raw_id = entry.get("id")
+            if raw_id is not None:
+                if not isinstance(raw_id, int) or isinstance(raw_id, bool):
+                    raise ValidationError("Nieprawidłowy identyfikator wariantu.")
+                if raw_id in seen_ids:
+                    raise ValidationError("Lista wariantów zawiera zduplikowane identyfikatory.")
+                seen_ids.add(raw_id)
+            normalized.append((raw_id, label))
+
+        now = _utc_now()
+        with self._connect() as conn:
+            art_exists = conn.execute(
+                "SELECT 1 FROM articles WHERE id = ?", (article_id,)
+            ).fetchone()
+            if not art_exists:
+                raise NotFoundError("Nie znaleziono wskazanego artykułu.")
+
+            existing_ids = {
+                row["id"]
+                for row in conn.execute(
+                    "SELECT id FROM article_variants WHERE article_id = ?",
+                    (article_id,),
+                ).fetchall()
+            }
+            for raw_id, _ in normalized:
+                if raw_id is not None and raw_id not in existing_ids:
+                    raise ValidationError(
+                        "Wskazany wariant nie należy do edytowanego artykułu."
+                    )
+
+            kept_ids = {raw_id for raw_id, _ in normalized if raw_id is not None}
+            for removed_id in existing_ids - kept_ids:
+                conn.execute("DELETE FROM article_variants WHERE id = ?", (removed_id,))
+
+            for idx, (raw_id, label) in enumerate(normalized):
+                if raw_id is not None:
+                    conn.execute(
+                        """
+                        UPDATE article_variants
+                        SET label = ?, sort_order = ?
+                        WHERE id = ? AND article_id = ?
+                        """,
+                        (label, idx, raw_id, article_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO article_variants (article_id, label, sort_order, created_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (article_id, label, idx, now),
+                    )
+
+            rows = conn.execute(
+                """
+                SELECT id, article_id, label, sort_order, created_at
+                FROM article_variants
+                WHERE article_id = ?
+                ORDER BY sort_order ASC, id ASC
+                """,
+                (article_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # --- Shops ---
 

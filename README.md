@@ -10,8 +10,8 @@ Lokalna aplikacja webowa do zarządzania listami zakupów w oparciu o lokalizacj
 
 ### Model danych
 
-Katalog **lokalizacji w domu**, przypisanych do nich **artykułów** oraz rejestr **sklepów i ich półek** są wspólne dla całej aplikacji, natomiast każda **lista zakupów** przechowuje niezależnie:
-- własne zaznaczenia artykułów do kupienia,
+Katalog **lokalizacji w domu**, przypisanych do nich **artykułów** (wraz z opcjonalnymi **wariantami**, np. `x1`, `x2`, `500g`, `płatki`) oraz rejestr **sklepów i ich półek** są wspólne dla całej aplikacji, natomiast każda **lista zakupów** przechowuje niezależnie:
+- własne zaznaczenia artykułów do kupienia wraz z wybranym wariantem,
 - własne dopiski w wieloliniowym polu tekstowym (*Poza listą*),
 - wybrany sklep do sortowania ostatecznej listy wg kolejności półek (artykuły bez przypisanej półki wyświetlają się poniżej wg lokalizacji w domu).
 

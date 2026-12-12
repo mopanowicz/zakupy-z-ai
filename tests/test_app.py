@@ -292,6 +292,55 @@ class TestShoppingDB(unittest.TestCase):
         self.assertEqual(state["article_shelves"][str(src_shop["id"])][str(a2["id"])], sh1["id"])
         self.assertEqual(state["article_shelves"][str(src_shop["id"])][str(a3["id"])], sh3["id"])
 
+    def test_article_variants_and_selection_variants(self) -> None:
+        list1 = self.db.get_state()["lists"][0]
+        list2 = self.db.create_list("Weekend")
+        loc = self.db.create_location("Lodówka")
+        butter = self.db.create_article(loc["id"], "Masło")
+        milk = self.db.create_article(loc["id"], "Mleko")
+
+        v1 = self.db.create_article_variant(butter["id"], "x1")
+        v2 = self.db.create_article_variant(butter["id"], "x2")
+        mv1 = self.db.create_article_variant(milk["id"], "x4")
+
+        # Duplicate variant label fails
+        with self.assertRaises(ValidationError):
+            self.db.create_article_variant(butter["id"], "x1")
+
+        # Cross-article variant fails
+        with self.assertRaises(ValidationError):
+            self.db.set_selection(list1["id"], butter["id"], True, variant_id=mv1["id"])
+
+        # Independent variant selections per list
+        self.db.set_selection(list1["id"], butter["id"], True, variant_id=v2["id"])
+        self.db.set_selection(list2["id"], butter["id"], True, variant_id=v1["id"])
+
+        state = self.db.get_state()
+        self.assertEqual(state["selection_variants"][str(list1["id"])], {str(butter["id"]): v2["id"]})
+        self.assertEqual(state["selection_variants"][str(list2["id"])], {str(butter["id"]): v1["id"]})
+
+        # Sync variants: rename v2, reorder, add v3, delete v1 -> list2 keeps article checked with NULL variant, list1 keeps v2!
+        synced = self.db.sync_article_variants(
+            butter["id"],
+            [
+                {"id": v2["id"], "label": "2 kostki"},
+                {"label": "3 kostki"},
+            ],
+        )
+        self.assertEqual([v["label"] for v in synced], ["2 kostki", "3 kostki"])
+        self.assertEqual(synced[0]["id"], v2["id"])
+
+        state = self.db.get_state()
+        self.assertEqual(state["selection_variants"][str(list1["id"])], {str(butter["id"]): v2["id"]})
+        self.assertEqual(state["selections"][str(list2["id"])], [butter["id"]])
+        self.assertEqual(state["selection_variants"][str(list2["id"])], {})
+
+        # Clearing variant while keeping checked
+        self.db.set_selection(list1["id"], butter["id"], True, variant_id=None)
+        state = self.db.get_state()
+        self.assertEqual(state["selections"][str(list1["id"])], [butter["id"]])
+        self.assertEqual(state["selection_variants"][str(list1["id"])], {})
+
 
 class TestShoppingHTTPAPI(unittest.TestCase):
     def setUp(self) -> None:
@@ -528,6 +577,48 @@ class TestShoppingHTTPAPI(unittest.TestCase):
         # Cloned shop still has its own independent 2 shelves
         lidl_shelves = [s for s in state["shelves"] if s["shop_id"] == cloned["id"]]
         self.assertEqual(len(lidl_shelves), 2)
+
+    def test_article_variants_api_workflow(self) -> None:
+        _, state = self._request("GET", "/api/state")
+        list1_id = state["lists"][0]["id"]
+        _, loc = self._request("POST", "/api/locations", {"name": "Spiżarka"})
+        _, art = self._request("POST", "/api/articles", {"location_id": loc["id"], "name": "Migdały"})
+
+        status, v1 = self._request("POST", f"/api/articles/{art['id']}/variants", {"label": "całe"})
+        self.assertEqual(status, 201)
+        self.assertEqual(v1["label"], "całe")
+
+        status, synced = self._request(
+            "PUT",
+            f"/api/articles/{art['id']}/variants",
+            {"variants": [{"id": v1["id"], "label": "całe"}, {"label": "płatki"}, {"label": "słupki"}]},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([v["label"] for v in synced["variants"]], ["całe", "płatki", "słupki"])
+        platki_id = synced["variants"][1]["id"]
+
+        status, _ = self._request(
+            "POST",
+            f"/api/lists/{list1_id}/selections/toggle",
+            {"article_id": art["id"], "checked": True, "variant_id": platki_id},
+        )
+        self.assertEqual(status, 200)
+
+        status, state = self._request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(state["selections"][str(list1_id)], [art["id"]])
+        self.assertEqual(state["selection_variants"][str(list1_id)], {str(art["id"]): platki_id})
+
+        # Uncheck clears both selection and variant
+        status, _ = self._request(
+            "POST",
+            f"/api/lists/{list1_id}/selections/toggle",
+            {"article_id": art["id"], "checked": False},
+        )
+        self.assertEqual(status, 200)
+        _, state = self._request("GET", "/api/state")
+        self.assertEqual(state["selections"][str(list1_id)], [])
+        self.assertEqual(state["selection_variants"][str(list1_id)], {})
 
 
 if __name__ == "__main__":

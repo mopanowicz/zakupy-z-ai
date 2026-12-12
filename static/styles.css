@@ -684,6 +684,56 @@ textarea:disabled {
   color: #183d2d;
 }
 
+.article-row.has-variants {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.article-row-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.variant-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 52px;
+}
+
+.variant-pill {
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.variant-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.variant-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.variant-pill.active:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: #ffffff;
+}
+
 /* Row hover actions */
 .row-actions {
   display: flex;
@@ -745,6 +795,25 @@ textarea:disabled {
   background: var(--accent);
   flex-shrink: 0;
   transform: translateY(-2px);
+}
+
+.summary-variant-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.summary-group-unassigned .summary-variant-tag {
+  background: var(--surface-muted);
+  border-color: var(--border-strong);
+  color: var(--text-muted);
 }
 
 /* Shop Selector in Column 3 */
@@ -1180,6 +1249,65 @@ textarea:disabled {
   border-radius: var(--radius-sm);
   background: var(--surface);
   font-size: 13px;
+}
+
+/* Variants editor inside Edit Article Modal */
+.edit-variants-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.edit-variant-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.edit-variant-row input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.edit-variant-row input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.edit-variant-add {
+  display: flex;
+  gap: 6px;
+}
+
+.edit-variant-add input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.edit-variant-add input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.edit-variants-empty {
+  font-size: 12px;
+  color: var(--text-faint);
+  margin: 0 0 8px;
 }
 
 /* Toast notifications */

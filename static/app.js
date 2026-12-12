@@ -6,7 +6,9 @@
     lists: [],
     locations: [],
     articles: [],
+    articleVariants: [],
     selections: {}, // { [listIdStr]: number[] }
+    selectionVariants: {}, // { [listIdStr]: { [articleIdStr]: variantId } }
     shops: [],
     shelves: [],
     articleShelves: {}, // { [shopIdStr]: { [articleIdStr]: shelfId } }
@@ -181,6 +183,22 @@
     return state.articles.filter((a) => a.location_id === locationId);
   }
 
+  function getVariantsForArticle(articleId) {
+    return state.articleVariants.filter((v) => v.article_id === articleId);
+  }
+
+  function getVariantById(variantId) {
+    if (variantId == null) return null;
+    return state.articleVariants.find((v) => v.id === variantId) || null;
+  }
+
+  function getSelectedVariantId(articleId, listId = state.activeListId) {
+    if (listId == null) return null;
+    const map = state.selectionVariants[String(listId)] || {};
+    const val = map[String(articleId)];
+    return val != null ? val : null;
+  }
+
   function getShopById(shopId) {
     if (shopId == null) return null;
     return state.shops.find((s) => s.id === shopId) || null;
@@ -243,7 +261,9 @@
     state.lists = data.lists || [];
     state.locations = data.locations || [];
     state.articles = data.articles || [];
+    state.articleVariants = data.article_variants || [];
     state.selections = data.selections || {};
+    state.selectionVariants = data.selection_variants || {};
     state.shops = data.shops || [];
     state.shelves = data.shelves || [];
     state.articleShelves = data.article_shelves || {};
@@ -630,8 +650,15 @@
 
     articles.forEach((article, index) => {
       const isChecked = selectedSet.has(article.id);
+      const variants = getVariantsForArticle(article.id);
+      const selectedVariantId = isChecked ? getSelectedVariantId(article.id) : null;
+      const hasVariants = variants.length > 0;
+
       const row = document.createElement("div");
-      row.className = "row-item article-row" + (isChecked ? " checked" : "");
+      row.className =
+        "row-item article-row" +
+        (isChecked ? " checked" : "") +
+        (hasVariants ? " has-variants" : "");
       row.draggable = true;
       row.dataset.articleId = String(article.id);
 
@@ -695,7 +722,38 @@
       btnDelete.addEventListener("click", () => openDeleteArticleModal(article));
 
       actions.append(btnUp, btnDown, btnEdit, btnDelete);
-      row.append(handle, label, actions);
+
+      if (hasVariants) {
+        const mainLine = document.createElement("div");
+        mainLine.className = "article-row-main";
+        mainLine.append(handle, label, actions);
+
+        const pillsWrap = document.createElement("div");
+        pillsWrap.className = "variant-pills";
+        pillsWrap.setAttribute("role", "group");
+        pillsWrap.setAttribute("aria-label", `Warianty dla ${article.name}`);
+
+        for (const variant of variants) {
+          const isActiveVar = isChecked && selectedVariantId === variant.id;
+          const pill = document.createElement("button");
+          pill.type = "button";
+          pill.className = "variant-pill" + (isActiveVar ? " active" : "");
+          pill.textContent = variant.label;
+          pill.setAttribute("aria-pressed", isActiveVar ? "true" : "false");
+          pill.title = isActiveVar
+            ? `Odznacz wariant „${variant.label}”`
+            : `Zaznacz „${article.name}” z wariantem „${variant.label}”`;
+          pill.addEventListener("click", (e) => {
+            e.stopPropagation();
+            selectArticleVariant(article.id, isActiveVar ? null : variant.id);
+          });
+          pillsWrap.appendChild(pill);
+        }
+
+        row.append(mainLine, pillsWrap);
+      } else {
+        row.append(handle, label, actions);
+      }
 
       attachRowDragHandlers(row, "article", article.id, async (fromId, toId, insertAfter) => {
         const ids = articles.map((a) => a.id);
@@ -791,6 +849,16 @@
         const text = document.createElement("span");
         text.textContent = art.name;
         li.append(bullet, text);
+
+        const variantId = getSelectedVariantId(art.id);
+        const variant = getVariantById(variantId);
+        if (variant) {
+          const tag = document.createElement("span");
+          tag.className = "summary-variant-tag";
+          tag.textContent = variant.label;
+          li.appendChild(tag);
+        }
+
         ul.appendChild(li);
       }
 
@@ -1000,13 +1068,17 @@
     // Optimistic local update for crisp checkbox responsiveness
     const key = String(listId);
     const prev = [...(state.selections[key] || [])];
+    const prevVars = { ...(state.selectionVariants[key] || {}) };
     const nextSet = new Set(prev);
+    const nextVars = { ...prevVars };
     if (checked) {
       nextSet.add(articleId);
     } else {
       nextSet.delete(articleId);
+      delete nextVars[String(articleId)];
     }
     state.selections[key] = Array.from(nextSet);
+    state.selectionVariants[key] = nextVars;
     renderListTabs();
     renderLocationsColumn();
     renderArticlesColumn();
@@ -1019,6 +1091,44 @@
       });
     } catch (err) {
       state.selections[key] = prev;
+      state.selectionVariants[key] = prevVars;
+      renderAll();
+      showToast(err.message, true);
+    }
+  }
+
+  async function selectArticleVariant(articleId, variantId) {
+    const listId = state.activeListId;
+    if (listId == null) return;
+
+    const key = String(listId);
+    const prev = [...(state.selections[key] || [])];
+    const prevVars = { ...(state.selectionVariants[key] || {}) };
+    const nextSet = new Set(prev);
+    const nextVars = { ...prevVars };
+
+    nextSet.add(articleId);
+    if (variantId == null) {
+      delete nextVars[String(articleId)];
+    } else {
+      nextVars[String(articleId)] = variantId;
+    }
+
+    state.selections[key] = Array.from(nextSet);
+    state.selectionVariants[key] = nextVars;
+    renderListTabs();
+    renderLocationsColumn();
+    renderArticlesColumn();
+    renderSelectedColumn();
+
+    try {
+      await api(`/api/lists/${listId}/selections/toggle`, {
+        method: "POST",
+        body: { article_id: articleId, checked: true, variant_id: variantId },
+      });
+    } catch (err) {
+      state.selections[key] = prev;
+      state.selectionVariants[key] = prevVars;
       renderAll();
       showToast(err.message, true);
     }
@@ -2315,6 +2425,130 @@
 
     form.append(nameGroup, locGroup);
 
+    // Editable list of article variants (quantities / weights / types)
+    const variantsBox = document.createElement("div");
+    variantsBox.className = "edit-article-shelves";
+    const variantsTitle = document.createElement("div");
+    variantsTitle.className = "edit-article-shelves-title";
+    variantsTitle.textContent = "Warianty (ilości / rodzaje)";
+    variantsBox.appendChild(variantsTitle);
+
+    const draftVariants = getVariantsForArticle(article.id).map((v) => ({
+      id: v.id,
+      label: v.label,
+    }));
+
+    const variantsListEl = document.createElement("div");
+    variantsListEl.className = "edit-variants-list";
+
+    const renderDraftVariants = () => {
+      variantsListEl.textContent = "";
+      if (draftVariants.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "edit-variants-empty";
+        empty.textContent = "Brak wariantów — dodaj poniżej np. x1, x2, 500g lub płatki.";
+        variantsListEl.appendChild(empty);
+        return;
+      }
+
+      draftVariants.forEach((v, idx) => {
+        const row = document.createElement("div");
+        row.className = "edit-variant-row";
+
+        const btnUp = document.createElement("button");
+        btnUp.type = "button";
+        btnUp.className = "icon-btn";
+        btnUp.title = "Przesuń w górę";
+        btnUp.disabled = idx === 0;
+        btnUp.appendChild(createSvgIcon(ICONS.up, 13, 13));
+        btnUp.addEventListener("click", () => {
+          [draftVariants[idx], draftVariants[idx - 1]] = [
+            draftVariants[idx - 1],
+            draftVariants[idx],
+          ];
+          renderDraftVariants();
+        });
+
+        const btnDown = document.createElement("button");
+        btnDown.type = "button";
+        btnDown.className = "icon-btn";
+        btnDown.title = "Przesuń w dół";
+        btnDown.disabled = idx === draftVariants.length - 1;
+        btnDown.appendChild(createSvgIcon(ICONS.down, 13, 13));
+        btnDown.addEventListener("click", () => {
+          [draftVariants[idx], draftVariants[idx + 1]] = [
+            draftVariants[idx + 1],
+            draftVariants[idx],
+          ];
+          renderDraftVariants();
+        });
+
+        const vInput = document.createElement("input");
+        vInput.type = "text";
+        vInput.maxLength = 200;
+        vInput.value = v.label;
+        vInput.setAttribute("aria-label", `Wariant ${idx + 1}`);
+        vInput.addEventListener("input", () => {
+          v.label = vInput.value;
+        });
+
+        const btnDel = document.createElement("button");
+        btnDel.type = "button";
+        btnDel.className = "icon-btn danger";
+        btnDel.title = "Usuń wariant";
+        btnDel.appendChild(createSvgIcon(ICONS.trash, 13, 13));
+        btnDel.addEventListener("click", () => {
+          draftVariants.splice(idx, 1);
+          renderDraftVariants();
+        });
+
+        row.append(btnUp, btnDown, vInput, btnDel);
+        variantsListEl.appendChild(row);
+      });
+    };
+
+    const addVarRow = document.createElement("div");
+    addVarRow.className = "edit-variant-add";
+    const addVarInput = document.createElement("input");
+    addVarInput.type = "text";
+    addVarInput.maxLength = 200;
+    addVarInput.placeholder = "Dodaj wariant, np. x1, x2, 500g, płatki…";
+    addVarInput.setAttribute("aria-label", "Nowy wariant artykułu");
+
+    const addVariantFromInput = () => {
+      const val = addVarInput.value.trim();
+      if (!val) return false;
+      if (draftVariants.some((v) => v.label.trim() === val)) {
+        showToast(`Wariant „${val}” już istnieje.`, true);
+        return false;
+      }
+      draftVariants.push({ id: null, label: val });
+      addVarInput.value = "";
+      renderDraftVariants();
+      addVarInput.focus();
+      return true;
+    };
+
+    addVarInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addVariantFromInput();
+      }
+    });
+
+    const btnAddVar = document.createElement("button");
+    btnAddVar.type = "button";
+    btnAddVar.className = "btn btn-secondary btn-sm";
+    btnAddVar.textContent = "Dodaj";
+    btnAddVar.addEventListener("click", () => {
+      addVariantFromInput();
+    });
+
+    addVarRow.append(addVarInput, btnAddVar);
+    renderDraftVariants();
+    variantsBox.append(variantsListEl, addVarRow);
+    form.appendChild(variantsBox);
+
     const shopShelfSelects = [];
     if (state.shops.length > 0) {
       const shelvesBox = document.createElement("div");
@@ -2372,11 +2606,38 @@
         showToast("Nazwa artykułu nie może być pusta.", true);
         return;
       }
+      // Include any pending text typed into the quick-add variant box
+      const pendingVar = addVarInput.value.trim();
+      if (pendingVar && !draftVariants.some((v) => v.label.trim() === pendingVar)) {
+        draftVariants.push({ id: null, label: pendingVar });
+        addVarInput.value = "";
+      }
+
+      const cleanedVariants = [];
+      const seenLabels = new Set();
+      for (const v of draftVariants) {
+        const lbl = v.label.trim();
+        if (!lbl) {
+          showToast("Nazwa wariantu nie może być pusta.", true);
+          return;
+        }
+        if (seenLabels.has(lbl)) {
+          showToast(`Zduplikowany wariant: „${lbl}”.`, true);
+          return;
+        }
+        seenLabels.add(lbl);
+        cleanedVariants.push(v.id != null ? { id: v.id, label: lbl } : { label: lbl });
+      }
+
       const locationId = Number(locSelect.value);
       try {
         await api(`/api/articles/${article.id}`, {
           method: "PATCH",
           body: { name, location_id: locationId },
+        });
+        await api(`/api/articles/${article.id}/variants`, {
+          method: "PUT",
+          body: { variants: cleanedVariants },
         });
         for (const item of shopShelfSelects) {
           const nextShelfId = item.selectEl.value ? Number(item.selectEl.value) : null;
