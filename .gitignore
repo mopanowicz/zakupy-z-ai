@@ -1,1 +1,5 @@
 .env.import
+__pycache__/
+*.py[cod]
+zakupy.db-wal
+zakupy.db-shm
