@@ -12,6 +12,7 @@
     articleShelves: {}, // { [shopIdStr]: { [articleIdStr]: shelfId } }
     activeListId: null,
     activeLocationId: null,
+    activeView: "lists", // 'lists' | 'shops'
   };
 
   const shopsUi = {
@@ -26,17 +27,23 @@
   let notesDirtyListId = null;
 
   // Drag state
-  let dragContext = null; // { type: 'location' | 'article' | 'list' | 'shop' | 'shelf', id: number }
+  let dragContext = null; // { type: 'location' | 'article' | 'list' | 'shop' | 'shelf' | 'shelf-article', id: number, name?: string }
 
   // --- DOM References ---
+  const elBtnViewLists = document.getElementById("btn-view-lists");
+  const elBtnViewShops = document.getElementById("btn-view-shops");
+  const elListsBar = document.getElementById("lists-bar");
+  const elShopsTopbarHint = document.getElementById("shops-topbar-hint");
+  const elBtnBackToLists = document.getElementById("btn-back-to-lists");
+
   const elListTabs = document.getElementById("list-tabs");
   const elBtnNewList = document.getElementById("btn-new-list");
   const elBtnEmptyNewList = document.getElementById("btn-empty-new-list");
   const elBtnManageLists = document.getElementById("btn-manage-lists");
-  const elBtnManageShops = document.getElementById("btn-manage-shops");
 
   const elWorkspace = document.getElementById("workspace");
   const elWorkspaceEmpty = document.getElementById("workspace-empty");
+  const elShopsWorkspace = document.getElementById("shops-workspace");
 
   const elLocationsCount = document.getElementById("locations-count");
   const elFormAddLocation = document.getElementById("form-add-location");
@@ -60,9 +67,6 @@
   const elNotesStatus = document.getElementById("notes-status");
   const elExtraNotes = document.getElementById("extra-notes");
 
-  const elShopsModalBackdrop = document.getElementById("shops-modal-backdrop");
-  const elShopsModalClose = document.getElementById("shops-modal-close");
-  const elShopsModalDone = document.getElementById("shops-modal-done");
   const elShopsCount = document.getElementById("shops-count");
   const elFormAddShop = document.getElementById("form-add-shop");
   const elInputNewShop = document.getElementById("input-new-shop");
@@ -155,6 +159,8 @@
     down: "M6 9l6 6 6-6",
     edit: ["M12 20h9", "M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"],
     trash: ["M3 6h18", "M8 6V4h8v2", "M19 6l-1 14H6L5 6", "M10 11v6", "M14 11v6"],
+    copy: ["M9 9h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V11a2 2 0 0 1 2-2z", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"],
+    merge: ["M8 6l4-4 4 4", "M12 2v10.3a4 4 0 0 1-1.17 2.83L4 22", "M20 22l-5-5"],
   };
 
   function getActiveList() {
@@ -320,6 +326,25 @@
 
   // --- Rendering ---
   function renderAll() {
+    const isShopsView = state.activeView === "shops";
+
+    elBtnViewLists.classList.toggle("active", !isShopsView);
+    elBtnViewLists.setAttribute("aria-pressed", !isShopsView ? "true" : "false");
+    elBtnViewShops.classList.toggle("active", isShopsView);
+    elBtnViewShops.setAttribute("aria-pressed", isShopsView ? "true" : "false");
+
+    elListsBar.classList.toggle("hidden", isShopsView);
+    elShopsTopbarHint.classList.toggle("hidden", !isShopsView);
+
+    if (isShopsView) {
+      elWorkspace.classList.add("hidden");
+      elWorkspaceEmpty.classList.add("hidden");
+      elShopsWorkspace.classList.remove("hidden");
+      renderShopsWorkspace();
+      return;
+    }
+
+    elShopsWorkspace.classList.add("hidden");
     renderListTabs();
 
     const activeList = getActiveList();
@@ -335,10 +360,23 @@
     renderArticlesColumn();
     renderSelectedColumn();
     renderNotesColumn();
+  }
 
-    if (!elShopsModalBackdrop.classList.contains("hidden")) {
-      renderShopsModal();
+  async function setActiveView(view, { shopId = null } = {}) {
+    if (view === "shops") {
+      await flushPendingNotes();
+      if (shopId != null && getShopById(shopId)) {
+        shopsUi.activeShopId = shopId;
+      } else {
+        const activeList = getActiveList();
+        if (activeList && activeList.shop_id != null && getShopById(activeList.shop_id)) {
+          shopsUi.activeShopId = activeList.shop_id;
+        }
+      }
+      syncShopsUiSelection();
     }
+    state.activeView = view;
+    renderAll();
   }
 
   function renderListTabs() {
@@ -1090,7 +1128,7 @@
     }
   }
 
-  async function setArticleShelf(articleId, shopId, shelfId) {
+  async function setArticleShelf(articleId, shopId, shelfId, { toastMessage = null } = {}) {
     const shopKey = String(shopId);
     const prevMap = { ...(state.articleShelves[shopKey] || {}) };
     const nextMap = { ...prevMap };
@@ -1100,10 +1138,11 @@
       nextMap[String(articleId)] = shelfId;
     }
     state.articleShelves[shopKey] = nextMap;
-    renderSelectedColumn();
-    if (!elShopsModalBackdrop.classList.contains("hidden")) {
+    if (state.activeView === "shops") {
       renderShelvesPane();
       renderShelfArticlesPane();
+    } else {
+      renderSelectedColumn();
     }
 
     try {
@@ -1111,6 +1150,9 @@
         method: "POST",
         body: { shop_id: shopId, shelf_id: shelfId },
       });
+      if (toastMessage) {
+        showToast(toastMessage);
+      }
     } catch (err) {
       state.articleShelves[shopKey] = prevMap;
       renderAll();
@@ -1118,22 +1160,66 @@
     }
   }
 
-  // --- Shops & Shelves Manager Modal ---
-  function openShopsModal() {
-    const activeList = getActiveList();
-    if (activeList && activeList.shop_id != null && getShopById(activeList.shop_id)) {
-      shopsUi.activeShopId = activeList.shop_id;
-    }
-    syncShopsUiSelection();
-    elShopsModalBackdrop.classList.remove("hidden");
-    renderShopsModal();
+  // --- Inline Rename Helper ---
+  function startInlineRename(row, nameEl, currentName, onCommit) {
+    if (row.dataset.editing === "1") return;
+    row.dataset.editing = "1";
+    const wasDraggable = row.draggable;
+    row.draggable = false;
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "inline-edit-input";
+    input.maxLength = 200;
+    input.value = currentName;
+
+    nameEl.replaceWith(input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = async (save) => {
+      if (finished) return;
+      finished = true;
+      row.dataset.editing = "";
+      row.draggable = wasDraggable;
+
+      const nextName = input.value.trim();
+      if (!save || !nextName || nextName === currentName) {
+        if (save && !nextName) {
+          showToast("Nazwa nie może być pusta.", true);
+        }
+        input.replaceWith(nameEl);
+        return;
+      }
+
+      try {
+        await onCommit(nextName);
+      } catch (err) {
+        input.replaceWith(nameEl);
+        showToast(err.message, true);
+      }
+    };
+
+    input.addEventListener("click", (e) => e.stopPropagation());
+    input.addEventListener("dblclick", (e) => e.stopPropagation());
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener("blur", () => {
+      finish(true);
+    });
   }
 
-  function closeShopsModal() {
-    elShopsModalBackdrop.classList.add("hidden");
-  }
-
-  function renderShopsModal() {
+  // --- Full-screen Shops & Shelves Editor ---
+  function renderShopsWorkspace() {
     syncShopsUiSelection();
     renderShopsPane();
     renderShelvesPane();
@@ -1179,7 +1265,22 @@
       const nameEl = document.createElement("span");
       nameEl.className = "location-name";
       nameEl.textContent = shop.name;
-      nameEl.title = shop.name;
+      nameEl.title = `${shop.name} (dwuklik edytuje nazwę)`;
+
+      const triggerRenameShop = () => {
+        startInlineRename(row, nameEl, shop.name, async (newName) => {
+          await api(`/api/shops/${shop.id}`, {
+            method: "PATCH",
+            body: { name: newName },
+          });
+          await refreshState();
+        });
+      };
+
+      nameEl.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        triggerRenameShop();
+      });
 
       const statsEl = document.createElement("span");
       statsEl.className = "location-stats";
@@ -1215,15 +1316,26 @@
         moveShop(index, 1);
       });
 
+      const btnClone = document.createElement("button");
+      btnClone.type = "button";
+      btnClone.className = "icon-btn";
+      btnClone.title = "Sklonuj sklep (półki i przypisania)";
+      btnClone.setAttribute("aria-label", `Sklonuj sklep ${shop.name}`);
+      btnClone.appendChild(createSvgIcon(ICONS.copy, 13, 13));
+      btnClone.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openCloneShopModal(shop, shopShelves.length);
+      });
+
       const btnEdit = document.createElement("button");
       btnEdit.type = "button";
       btnEdit.className = "icon-btn";
-      btnEdit.title = "Zmień nazwę sklepu";
+      btnEdit.title = "Zmień nazwę sklepu (inline)";
       btnEdit.setAttribute("aria-label", `Edytuj sklep ${shop.name}`);
       btnEdit.appendChild(createSvgIcon(ICONS.edit, 13, 13));
       btnEdit.addEventListener("click", (e) => {
         e.stopPropagation();
-        openEditShopModal(shop);
+        triggerRenameShop();
       });
 
       const btnDelete = document.createElement("button");
@@ -1237,14 +1349,15 @@
         openDeleteShopModal(shop, shopShelves.length);
       });
 
-      actions.append(btnUp, btnDown, btnEdit, btnDelete);
+      actions.append(btnUp, btnDown, btnClone, btnEdit, btnDelete);
       row.append(handle, main, actions);
 
       const selectShop = () => {
+        if (row.dataset.editing === "1") return;
         if (shopsUi.activeShopId === shop.id) return;
         shopsUi.activeShopId = shop.id;
         shopsUi.activeShelfId = null;
-        renderShopsModal();
+        renderShopsWorkspace();
       };
 
       row.addEventListener("click", selectShop);
@@ -1291,7 +1404,7 @@
 
     elInputNewShelf.disabled = false;
     elBtnAddShelf.disabled = false;
-    elActiveShopSubtitle.textContent = `Sklep: ${activeShop.name} · kolejność na liście`;
+    elActiveShopSubtitle.textContent = `Sklep: ${activeShop.name} · kolejność przejścia przez sklep`;
 
     const shelves = getShelvesForShop(activeShop.id);
     elShelvesCount.textContent = String(shelves.length);
@@ -1341,7 +1454,22 @@
       const nameEl = document.createElement("span");
       nameEl.className = "location-name";
       nameEl.textContent = shelf.name;
-      nameEl.title = shelf.name;
+      nameEl.title = `${shelf.name} (dwuklik edytuje nazwę)`;
+
+      const triggerRenameShelf = () => {
+        startInlineRename(row, nameEl, shelf.name, async (newName) => {
+          await api(`/api/shelves/${shelf.id}`, {
+            method: "PATCH",
+            body: { name: newName },
+          });
+          await refreshState();
+        });
+      };
+
+      nameEl.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        triggerRenameShelf();
+      });
 
       const statsEl = document.createElement("span");
       statsEl.className = "location-stats" + (assignedCount > 0 ? " has-checked" : "");
@@ -1377,15 +1505,27 @@
         moveShelf(activeShop.id, index, 1);
       });
 
+      const btnMerge = document.createElement("button");
+      btnMerge.type = "button";
+      btnMerge.className = "icon-btn";
+      btnMerge.title = "Scal tę półkę z inną półką";
+      btnMerge.setAttribute("aria-label", `Scal półkę ${shelf.name} z inną`);
+      btnMerge.disabled = shelves.length < 2;
+      btnMerge.appendChild(createSvgIcon(ICONS.merge, 13, 13));
+      btnMerge.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openMergeShelfModal(shelf, shelves, assignedCounts);
+      });
+
       const btnEdit = document.createElement("button");
       btnEdit.type = "button";
       btnEdit.className = "icon-btn";
-      btnEdit.title = "Zmień nazwę półki";
+      btnEdit.title = "Zmień nazwę półki (inline)";
       btnEdit.setAttribute("aria-label", `Edytuj półkę ${shelf.name}`);
       btnEdit.appendChild(createSvgIcon(ICONS.edit, 13, 13));
       btnEdit.addEventListener("click", (e) => {
         e.stopPropagation();
-        openEditShelfModal(shelf);
+        triggerRenameShelf();
       });
 
       const btnDelete = document.createElement("button");
@@ -1399,10 +1539,11 @@
         openDeleteShelfModal(shelf, assignedCount);
       });
 
-      actions.append(btnUp, btnDown, btnEdit, btnDelete);
+      actions.append(btnUp, btnDown, btnMerge, btnEdit, btnDelete);
       row.append(handle, main, actions);
 
       const selectShelf = () => {
+        if (row.dataset.editing === "1") return;
         if (shopsUi.activeShelfId === shelf.id) return;
         shopsUi.activeShelfId = shelf.id;
         renderShelvesPane();
@@ -1418,12 +1559,36 @@
         }
       });
 
+      // Reorder shelves via drag & drop
       attachRowDragHandlers(row, "shelf", shelf.id, async (fromId, toId, insertAfter) => {
         const ids = shelves.map((sh) => sh.id);
         const reordered = reorderIdArray(ids, fromId, toId, insertAfter);
         if (reordered) {
           await reorderShelves(activeShop.id, reordered);
         }
+      });
+
+      // Also accept articles dragged from Column 3 onto this shelf
+      row.addEventListener("dragover", (e) => {
+        if (!dragContext || dragContext.type !== "shelf-article") return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        row.classList.add("drag-over-target");
+      });
+
+      row.addEventListener("dragleave", () => {
+        row.classList.remove("drag-over-target");
+      });
+
+      row.addEventListener("drop", async (e) => {
+        if (!dragContext || dragContext.type !== "shelf-article") return;
+        e.preventDefault();
+        row.classList.remove("drag-over-target");
+        const { id: articleId, name: articleName } = dragContext;
+        dragContext = null;
+        await setArticleShelf(articleId, activeShop.id, shelf.id, {
+          toastMessage: `Przypisano „${articleName}” do półki „${shelf.name}”.`,
+        });
       });
 
       elShelvesList.appendChild(row);
@@ -1472,7 +1637,7 @@
     ).length;
 
     elShelfArticlesCount.textContent = String(assignedHereCount);
-    elActiveShelfSubtitle.textContent = `Półka: ${activeShelf.name} (${activeShop.name})`;
+    elActiveShelfSubtitle.textContent = `Półka: ${activeShelf.name} (${activeShop.name}) · przeciągnij na inną półkę lub zaznacz`;
 
     if (state.articles.length === 0) {
       const empty = document.createElement("div");
@@ -1480,7 +1645,7 @@
       const title = document.createElement("strong");
       title.textContent = "Katalog artykułów jest pusty";
       const desc = document.createElement("div");
-      desc.textContent = "Dodaj najpierw lokalizacje i artykuły w głównym widoku aplikacji.";
+      desc.textContent = "Dodaj najpierw lokalizacje i artykuły w widoku Lista zakupów.";
       empty.append(title, desc);
       elShelfArticlesList.appendChild(empty);
       return;
@@ -1527,6 +1692,12 @@
 
         const row = document.createElement("div");
         row.className = "row-item article-row" + (isOnThisShelf ? " checked" : "");
+        row.draggable = true;
+
+        const handle = document.createElement("span");
+        handle.className = "drag-handle";
+        handle.title = "Przeciągnij na dowolną półkę w środkowej kolumnie";
+        handle.appendChild(createSvgIcon(ICONS.grip, 14, 14));
 
         const label = document.createElement("label");
         label.className = "article-label";
@@ -1544,15 +1715,30 @@
         nameSpan.textContent = art.name;
 
         label.append(checkbox, nameSpan);
-        row.appendChild(label);
+        row.append(handle, label);
 
         if (otherShelfName) {
           const badge = document.createElement("span");
           badge.className = "assign-other-shelf";
           badge.textContent = `↳ ${otherShelfName}`;
-          badge.title = `Obecnie na półce: ${otherShelfName} (zaznaczenie przeniesie artykuł tutaj)`;
+          badge.title = `Obecnie na półce: ${otherShelfName} (zaznaczenie lub przeciągnięcie przeniesie artykuł)`;
           row.appendChild(badge);
         }
+
+        row.addEventListener("dragstart", (e) => {
+          dragContext = { type: "shelf-article", id: art.id, name: art.name };
+          row.classList.add("dragging");
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(art.id));
+        });
+
+        row.addEventListener("dragend", () => {
+          row.classList.remove("dragging");
+          dragContext = null;
+          document
+            .querySelectorAll(".drag-over-target")
+            .forEach((el) => el.classList.remove("drag-over-target"));
+        });
 
         groupEl.appendChild(row);
       }
@@ -1572,23 +1758,32 @@
     }
   }
 
-  function openEditShopModal(shop) {
+  function openCloneShopModal(shop, shelfCount) {
     const form = document.createElement("form");
-    const group = document.createElement("div");
-    group.className = "field-group";
 
+    const nameGroup = document.createElement("div");
+    nameGroup.className = "field-group";
     const label = document.createElement("label");
-    label.htmlFor = "modal-edit-shop";
-    label.textContent = "Nazwa sklepu";
-
+    label.htmlFor = "modal-clone-shop-name";
+    label.textContent = "Nazwa nowego sklepu";
     const input = document.createElement("input");
-    input.id = "modal-edit-shop";
+    input.id = "modal-clone-shop-name";
     input.type = "text";
     input.maxLength = 200;
-    input.value = shop.name;
+    input.value = `${shop.name} (kopia)`;
+    nameGroup.append(label, input);
 
-    group.append(label, input);
-    form.appendChild(group);
+    const checkLabel = document.createElement("label");
+    checkLabel.className = "checkbox-field";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "article-checkbox";
+    checkbox.checked = true;
+    const checkText = document.createElement("span");
+    checkText.textContent = `Skopiuj półki (${shelfCount}) wraz z przypisaniami artykułów`;
+    checkLabel.append(checkbox, checkText);
+
+    form.append(nameGroup, checkLabel);
 
     const submit = async () => {
       const name = input.value.trim();
@@ -1597,12 +1792,17 @@
         return;
       }
       try {
-        await api(`/api/shops/${shop.id}`, {
-          method: "PATCH",
-          body: { name },
+        const cloned = await api(`/api/shops/${shop.id}/clone`, {
+          method: "POST",
+          body: { name, copy_assignments: checkbox.checked },
         });
+        shopsUi.activeShopId = cloned.id;
+        shopsUi.activeShelfId = null;
         closeModal();
         await refreshState();
+        showToast(
+          `Utworzono sklep „${cloned.name}” (półek: ${cloned.shelves_copied}, przypisań: ${cloned.assignments_copied}).`
+        );
       } catch (err) {
         showToast(err.message, true);
       }
@@ -1614,11 +1814,74 @@
     });
 
     openModal({
-      title: "Edytuj sklep",
+      title: `Sklonuj sklep „${shop.name}”`,
       bodyEl: form,
       footerButtons: [
         { label: "Anuluj", className: "btn btn-secondary", onClick: closeModal },
-        { label: "Zapisz", className: "btn btn-primary", onClick: submit },
+        { label: "Sklonuj", className: "btn btn-primary", onClick: submit },
+      ],
+    });
+  }
+
+  function openMergeShelfModal(sourceShelf, allShelves, assignedCounts) {
+    const others = allShelves.filter((sh) => sh.id !== sourceShelf.id);
+    if (others.length === 0) return;
+
+    const form = document.createElement("form");
+    const srcCount = assignedCounts.get(sourceShelf.id) || 0;
+
+    const info = document.createElement("p");
+    info.textContent = `Wszystkie artykuły z półki „${sourceShelf.name}” (${srcCount}) zostaną przeniesione na wybraną półkę docelową, a półka „${sourceShelf.name}” zostanie usunięta.`;
+
+    const group = document.createElement("div");
+    group.className = "field-group";
+    const label = document.createElement("label");
+    label.htmlFor = "modal-merge-target-shelf";
+    label.textContent = "Półka docelowa";
+    const select = document.createElement("select");
+    select.id = "modal-merge-target-shelf";
+
+    for (const sh of others) {
+      const opt = document.createElement("option");
+      opt.value = String(sh.id);
+      const cnt = assignedCounts.get(sh.id) || 0;
+      opt.textContent = `${sh.name} (${cnt})`;
+      select.appendChild(opt);
+    }
+
+    group.append(label, select);
+    form.append(info, group);
+
+    const submit = async () => {
+      const targetId = Number(select.value);
+      const targetShelf = others.find((sh) => sh.id === targetId);
+      try {
+        const res = await api(`/api/shelves/${sourceShelf.id}/merge`, {
+          method: "POST",
+          body: { target_shelf_id: targetId },
+        });
+        shopsUi.activeShelfId = targetId;
+        closeModal();
+        await refreshState();
+        showToast(
+          `Scalono „${sourceShelf.name}” z „${targetShelf ? targetShelf.name : ""}” (przeniesiono artykułów: ${res.moved_articles}).`
+        );
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      submit();
+    });
+
+    openModal({
+      title: `Scal półkę „${sourceShelf.name}”`,
+      bodyEl: form,
+      footerButtons: [
+        { label: "Anuluj", className: "btn btn-secondary", onClick: closeModal },
+        { label: "Scal półki", className: "btn btn-primary", onClick: submit },
       ],
     });
   }
@@ -1649,57 +1912,6 @@
             }
           },
         },
-      ],
-    });
-  }
-
-  function openEditShelfModal(shelf) {
-    const form = document.createElement("form");
-    const group = document.createElement("div");
-    group.className = "field-group";
-
-    const label = document.createElement("label");
-    label.htmlFor = "modal-edit-shelf";
-    label.textContent = "Nazwa półki";
-
-    const input = document.createElement("input");
-    input.id = "modal-edit-shelf";
-    input.type = "text";
-    input.maxLength = 200;
-    input.value = shelf.name;
-
-    group.append(label, input);
-    form.appendChild(group);
-
-    const submit = async () => {
-      const name = input.value.trim();
-      if (!name) {
-        showToast("Nazwa półki nie może być pusta.", true);
-        return;
-      }
-      try {
-        await api(`/api/shelves/${shelf.id}`, {
-          method: "PATCH",
-          body: { name },
-        });
-        closeModal();
-        await refreshState();
-      } catch (err) {
-        showToast(err.message, true);
-      }
-    };
-
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      submit();
-    });
-
-    openModal({
-      title: "Edytuj półkę",
-      bodyEl: form,
-      footerButtons: [
-        { label: "Anuluj", className: "btn btn-secondary", onClick: closeModal },
-        { label: "Zapisz", className: "btn btn-primary", onClick: submit },
       ],
     });
   }
@@ -2255,22 +2467,22 @@
   }
 
   // --- Event Listeners ---
+  elBtnViewLists.addEventListener("click", () => setActiveView("lists"));
+  elBtnViewShops.addEventListener("click", () => setActiveView("shops"));
+  elBtnBackToLists.addEventListener("click", () => setActiveView("lists"));
+
   elBtnNewList.addEventListener("click", openNewListModal);
   elBtnEmptyNewList.addEventListener("click", openNewListModal);
   elBtnManageLists.addEventListener("click", openManageListsModal);
-  elBtnManageShops.addEventListener("click", openShopsModal);
-  elBtnOpenShopsInline.addEventListener("click", openShopsModal);
+  elBtnOpenShopsInline.addEventListener("click", () => {
+    const activeList = getActiveList();
+    setActiveView("shops", { shopId: activeList ? activeList.shop_id : null });
+  });
   elBtnClearSelections.addEventListener("click", openClearSelectionsModal);
 
   elSelectListShop.addEventListener("change", () => {
     const val = elSelectListShop.value;
     updateActiveListShop(val ? Number(val) : null);
-  });
-
-  elShopsModalClose.addEventListener("click", closeShopsModal);
-  elShopsModalDone.addEventListener("click", closeShopsModal);
-  elShopsModalBackdrop.addEventListener("click", (e) => {
-    if (e.target === elShopsModalBackdrop) closeShopsModal();
   });
 
   elFormAddShop.addEventListener("submit", async (e) => {
@@ -2342,8 +2554,6 @@
     if (e.key !== "Escape") return;
     if (!elModalBackdrop.classList.contains("hidden")) {
       closeModal();
-    } else if (!elShopsModalBackdrop.classList.contains("hidden")) {
-      closeShopsModal();
     }
   });
 

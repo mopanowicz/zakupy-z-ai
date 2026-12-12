@@ -630,6 +630,84 @@ class ShoppingDB:
                     (idx, shop_id),
                 )
 
+    def clone_shop(
+        self, source_shop_id: int, name: Any, *, copy_assignments: Any = True
+    ) -> dict[str, Any]:
+        cleaned = self._clean_name(name, "Nazwa sklepu")
+        if not isinstance(copy_assignments, bool):
+            raise ValidationError("Pole 'copy_assignments' musi być wartością logiczną.")
+        now = _utc_now()
+        with self._connect() as conn:
+            src_exists = conn.execute(
+                "SELECT 1 FROM shops WHERE id = ?", (source_shop_id,)
+            ).fetchone()
+            if not src_exists:
+                raise NotFoundError("Nie znaleziono sklepu źródłowego.")
+
+            next_order = conn.execute(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM shops"
+            ).fetchone()[0]
+            cur = conn.execute(
+                """
+                INSERT INTO shops (name, sort_order, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (cleaned, next_order, now),
+            )
+            new_shop_id = cur.lastrowid
+
+            src_shelves = conn.execute(
+                """
+                SELECT id, name, sort_order
+                FROM shelves
+                WHERE shop_id = ?
+                ORDER BY sort_order ASC, id ASC
+                """,
+                (source_shop_id,),
+            ).fetchall()
+
+            shelf_id_map: dict[int, int] = {}
+            for idx, sh in enumerate(src_shelves):
+                sh_cur = conn.execute(
+                    """
+                    INSERT INTO shelves (shop_id, name, sort_order, created_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (new_shop_id, sh["name"], idx, now),
+                )
+                shelf_id_map[sh["id"]] = sh_cur.lastrowid
+
+            assignments_copied = 0
+            if copy_assignments and shelf_id_map:
+                src_assignments = conn.execute(
+                    """
+                    SELECT article_id, shelf_id
+                    FROM article_shelves
+                    WHERE shop_id = ?
+                    """,
+                    (source_shop_id,),
+                ).fetchall()
+                for asgn in src_assignments:
+                    mapped_shelf = shelf_id_map.get(asgn["shelf_id"])
+                    if mapped_shelf is not None:
+                        conn.execute(
+                            """
+                            INSERT INTO article_shelves (article_id, shop_id, shelf_id)
+                            VALUES (?, ?, ?)
+                            """,
+                            (asgn["article_id"], new_shop_id, mapped_shelf),
+                        )
+                        assignments_copied += 1
+
+            row = conn.execute(
+                "SELECT id, name, sort_order, created_at FROM shops WHERE id = ?",
+                (new_shop_id,),
+            ).fetchone()
+        result = dict(row)
+        result["shelves_copied"] = len(shelf_id_map)
+        result["assignments_copied"] = assignments_copied
+        return result
+
     # --- Shelves ---
 
     def create_shelf(self, shop_id: Any, name: Any) -> dict[str, Any]:
@@ -687,6 +765,55 @@ class ShoppingDB:
             cur = conn.execute("DELETE FROM shelves WHERE id = ?", (shelf_id,))
             if cur.rowcount == 0:
                 raise NotFoundError("Nie znaleziono wskazanej półki.")
+
+    def merge_shelves(self, source_shelf_id: int, target_shelf_id: Any) -> dict[str, Any]:
+        if not isinstance(target_shelf_id, int) or isinstance(target_shelf_id, bool):
+            raise ValidationError("Nieprawidłowy identyfikator półki docelowej.")
+        if source_shelf_id == target_shelf_id:
+            raise ValidationError("Półka źródłowa i docelowa muszą być różne.")
+
+        with self._connect() as conn:
+            src = conn.execute(
+                "SELECT id, shop_id FROM shelves WHERE id = ?", (source_shelf_id,)
+            ).fetchone()
+            if not src:
+                raise NotFoundError("Nie znaleziono półki źródłowej.")
+
+            dst = conn.execute(
+                "SELECT id, shop_id FROM shelves WHERE id = ?", (target_shelf_id,)
+            ).fetchone()
+            if not dst:
+                raise NotFoundError("Nie znaleziono półki docelowej.")
+
+            if src["shop_id"] != dst["shop_id"]:
+                raise ValidationError("Można scalać wyłącznie półki należące do tego samego sklepu.")
+
+            cur = conn.execute(
+                "UPDATE article_shelves SET shelf_id = ? WHERE shelf_id = ?",
+                (target_shelf_id, source_shelf_id),
+            )
+            moved_articles = cur.rowcount
+
+            conn.execute("DELETE FROM shelves WHERE id = ?", (source_shelf_id,))
+
+            remaining = conn.execute(
+                """
+                SELECT id FROM shelves
+                WHERE shop_id = ?
+                ORDER BY sort_order ASC, id ASC
+                """,
+                (src["shop_id"],),
+            ).fetchall()
+            for idx, row in enumerate(remaining):
+                conn.execute(
+                    "UPDATE shelves SET sort_order = ? WHERE id = ?",
+                    (idx, row["id"]),
+                )
+
+        return {
+            "target_shelf_id": target_shelf_id,
+            "moved_articles": moved_articles,
+        }
 
     def reorder_shelves(self, shop_id: Any, ids: Any) -> None:
         if not isinstance(shop_id, int) or isinstance(shop_id, bool):

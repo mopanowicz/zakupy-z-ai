@@ -23,7 +23,16 @@
         </div>
       </div>
 
-      <div class="lists-bar" role="region" aria-label="Listy zakupów">
+      <nav id="view-switcher" class="view-switcher" aria-label="Widok aplikacji">
+        <button id="btn-view-lists" type="button" class="view-switch-btn active" aria-pressed="true">
+          Lista zakupów
+        </button>
+        <button id="btn-view-shops" type="button" class="view-switch-btn" aria-pressed="false">
+          Sklepy i półki
+        </button>
+      </nav>
+
+      <div id="lists-bar" class="lists-bar" role="region" aria-label="Listy zakupów">
         <div id="list-tabs" class="list-tabs" role="tablist" aria-label="Wybierz listę zakupów"></div>
         <div class="lists-actions">
           <button id="btn-new-list" type="button" class="btn btn-primary btn-sm" title="Utwórz nową listę zakupów">
@@ -34,11 +43,14 @@
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
             <span>Zarządzaj</span>
           </button>
-          <button id="btn-manage-shops" type="button" class="btn btn-secondary btn-sm" title="Rejestr sklepów, półek i przypisań artykułów">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l1-5h16l1 5"></path><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"></path><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8"></path></svg>
-            <span>Sklepy i półki</span>
-          </button>
         </div>
+      </div>
+
+      <div id="shops-topbar-hint" class="shops-topbar-hint hidden">
+        <span class="shops-topbar-tip">Dwuklik zmienia nazwę inline · przeciągnij artykuł na półkę, aby go przypisać</span>
+        <button id="btn-back-to-lists" type="button" class="btn btn-secondary btn-sm">
+          ← Wróć do listy zakupów
+        </button>
       </div>
     </header>
 
@@ -144,102 +156,87 @@
         </div>
       </section>
     </main>
-  </div>
 
-  <!-- Panel zarządzania sklepami, półkami i przypisaniem artykułów -->
-  <div id="shops-modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="shops-modal-title">
-    <div class="modal-card shops-modal-card">
-      <div class="modal-header">
-        <div>
-          <h3 id="shops-modal-title">Sklepy i półki</h3>
-          <p class="modal-subtitle">Dodawaj sklepy, ustalaj kolejność półek i przypisuj do nich artykuły z katalogu</p>
+    <!-- Pełnoekranowy edytor sklepów, półek i przypisań artykułów -->
+    <main id="shops-workspace" class="shops-workspace hidden" aria-label="Edytor sklepów i półek">
+      <!-- Kolumna 1: Sklepy -->
+      <section class="column" id="col-shops" aria-labelledby="heading-shops">
+        <div class="column-header">
+          <div class="column-title-row">
+            <h2 id="heading-shops">Sklepy</h2>
+            <span id="shops-count" class="count-pill">0</span>
+          </div>
+          <p class="column-subtitle">Rejestr sklepów — możesz klonować układ półek</p>
+          <form id="form-add-shop" class="quick-add-form" autocomplete="off">
+            <input
+              id="input-new-shop"
+              type="text"
+              maxlength="200"
+              placeholder="Np. Biedronka, Lidl, Auchan…"
+              aria-label="Nazwa nowego sklepu"
+            >
+            <button type="submit" class="btn btn-primary btn-icon-text" title="Dodaj sklep">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+            </button>
+          </form>
         </div>
-        <button id="shops-modal-close" type="button" class="icon-btn" aria-label="Zamknij">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
-        </button>
-      </div>
-      <div class="shops-modal-grid">
-        <!-- Panel 1: Sklepy -->
-        <section class="shops-pane" aria-labelledby="heading-shops">
-          <div class="shops-pane-header">
-            <div class="column-title-row">
-              <h4 id="heading-shops">Sklepy</h4>
-              <span id="shops-count" class="count-pill">0</span>
-            </div>
-            <form id="form-add-shop" class="quick-add-form" autocomplete="off">
-              <input
-                id="input-new-shop"
-                type="text"
-                maxlength="200"
-                placeholder="Np. Biedronka, Lidl, Auchan…"
-                aria-label="Nazwa nowego sklepu"
-              >
-              <button type="submit" class="btn btn-primary btn-icon-text" title="Dodaj sklep">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
-              </button>
-            </form>
-          </div>
-          <div id="shops-list" class="shops-pane-body" role="listbox" aria-label="Lista sklepów"></div>
-        </section>
+        <div id="shops-list" class="column-body" role="listbox" aria-label="Lista sklepów"></div>
+      </section>
 
-        <!-- Panel 2: Półki w wybranym sklepie -->
-        <section class="shops-pane" aria-labelledby="heading-shelves">
-          <div class="shops-pane-header">
-            <div class="column-title-row">
-              <h4 id="heading-shelves">Półki w sklepie</h4>
-              <span id="shelves-count" class="count-pill">0</span>
-            </div>
-            <p id="active-shop-subtitle" class="column-subtitle">Wybierz sklep po lewej</p>
-            <form id="form-add-shelf" class="quick-add-form" autocomplete="off">
-              <input
-                id="input-new-shelf"
-                type="text"
-                maxlength="200"
-                placeholder="Np. Warzywa, Pieczywo, Nabiał…"
-                aria-label="Nazwa nowej półki"
-                disabled
-              >
-              <button id="btn-add-shelf" type="submit" class="btn btn-primary btn-icon-text" title="Dodaj półkę" disabled>
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
-              </button>
-            </form>
+      <!-- Kolumna 2: Półki w wybranym sklepie -->
+      <section class="column" id="col-shelves" aria-labelledby="heading-shelves">
+        <div class="column-header">
+          <div class="column-title-row">
+            <h2 id="heading-shelves">Półki w sklepie</h2>
+            <span id="shelves-count" class="count-pill">0</span>
           </div>
-          <div id="shelves-list" class="shops-pane-body" role="listbox" aria-label="Lista półek w sklepie"></div>
-        </section>
+          <p id="active-shop-subtitle" class="column-subtitle">Wybierz sklep po lewej</p>
+          <form id="form-add-shelf" class="quick-add-form" autocomplete="off">
+            <input
+              id="input-new-shelf"
+              type="text"
+              maxlength="200"
+              placeholder="Np. Warzywa, Pieczywo, Nabiał…"
+              aria-label="Nazwa nowej półki"
+              disabled
+            >
+            <button id="btn-add-shelf" type="submit" class="btn btn-primary btn-icon-text" title="Dodaj półkę" disabled>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+            </button>
+          </form>
+        </div>
+        <div id="shelves-list" class="column-body" role="listbox" aria-label="Lista półek w sklepie"></div>
+      </section>
 
-        <!-- Panel 3: Artykuły przypisane do wybranej półki -->
-        <section class="shops-pane" aria-labelledby="heading-shelf-articles">
-          <div class="shops-pane-header">
-            <div class="column-title-row">
-              <h4 id="heading-shelf-articles">Artykuły na półce</h4>
-              <span id="shelf-articles-count" class="count-pill count-pill-accent">0</span>
-            </div>
-            <p id="active-shelf-subtitle" class="column-subtitle">Wybierz półkę w środkowej kolumnie</p>
-            <div class="shelf-articles-controls">
-              <input
-                id="input-filter-shelf-articles"
-                type="search"
-                placeholder="Szukaj artykułu…"
-                aria-label="Filtruj artykuły"
-                disabled
-              >
-              <div id="shelf-articles-filter-tabs" class="filter-pills" role="group" aria-label="Filtr widoczności artykułów">
-                <button type="button" class="filter-pill active" data-filter="all" disabled>Wszystkie</button>
-                <button type="button" class="filter-pill" data-filter="assigned" disabled>Na tej półce</button>
-                <button type="button" class="filter-pill" data-filter="unassigned" disabled>Bez półki</button>
-              </div>
+      <!-- Kolumna 3: Artykuły przypisane do wybranej półki -->
+      <section class="column column-summary" id="col-shelf-articles" aria-labelledby="heading-shelf-articles">
+        <div class="column-header">
+          <div class="column-title-row">
+            <h2 id="heading-shelf-articles">Artykuły na półce</h2>
+            <span id="shelf-articles-count" class="count-pill count-pill-accent">0</span>
+          </div>
+          <p id="active-shelf-subtitle" class="column-subtitle">Wybierz półkę w środkowej kolumnie</p>
+          <div class="shelf-articles-controls">
+            <input
+              id="input-filter-shelf-articles"
+              type="search"
+              placeholder="Szukaj artykułu lub lokalizacji…"
+              aria-label="Filtruj artykuły"
+              disabled
+            >
+            <div id="shelf-articles-filter-tabs" class="filter-pills" role="group" aria-label="Filtr widoczności artykułów">
+              <button type="button" class="filter-pill active" data-filter="all" disabled>Wszystkie</button>
+              <button type="button" class="filter-pill" data-filter="assigned" disabled>Na tej półce</button>
+              <button type="button" class="filter-pill" data-filter="unassigned" disabled>Bez półki</button>
             </div>
           </div>
-          <div id="shelf-articles-list" class="shops-pane-body" aria-label="Przypisywanie artykułów do półki"></div>
-        </section>
-      </div>
-      <div class="modal-footer">
-        <button id="shops-modal-done" type="button" class="btn btn-primary">Gotowe</button>
-      </div>
-    </div>
+        </div>
+        <div id="shelf-articles-list" class="column-body" aria-label="Przypisywanie artykułów do półki"></div>
+      </section>
+    </main>
   </div>
 
-  <!-- Modal ogólny (edycja / nowa lista / potwierdzenie / zarządzanie listami) -->
+  <!-- Modal ogólny (edycja / nowa lista / potwierdzenie / zarządzanie listami / klonowanie / scalanie) -->
   <div id="modal-backdrop" class="modal-backdrop modal-backdrop-top hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-card">
       <div class="modal-header">

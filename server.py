@@ -275,6 +275,18 @@ class ShoppingRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"ok": True})
             return
 
+        m = re.fullmatch(r"/api/shops/(\d+)/clone", path)
+        if m and method == "POST":
+            shop_id = int(m.group(1))
+            body = self._read_json_body()
+            cloned = db.clone_shop(
+                shop_id,
+                body.get("name"),
+                copy_assignments=body.get("copy_assignments", True),
+            )
+            self._send_json(HTTPStatus.CREATED, cloned)
+            return
+
         m = re.fullmatch(r"/api/shops/(\d+)", path)
         if m:
             shop_id = int(m.group(1))
@@ -299,6 +311,14 @@ class ShoppingRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             db.reorder_shelves(body.get("shop_id"), body.get("ids"))
             self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
+        m = re.fullmatch(r"/api/shelves/(\d+)/merge", path)
+        if m and method == "POST":
+            shelf_id = int(m.group(1))
+            body = self._read_json_body()
+            result = db.merge_shelves(shelf_id, body.get("target_shelf_id"))
+            self._send_json(HTTPStatus.OK, result)
             return
 
         m = re.fullmatch(r"/api/shelves/(\d+)", path)

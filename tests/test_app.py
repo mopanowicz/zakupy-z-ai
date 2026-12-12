@@ -242,6 +242,56 @@ class TestShoppingDB(unittest.TestCase):
         migrated.delete_shop(shop["id"])
         self.assertIsNone(migrated.get_state()["lists"][0]["shop_id"])
 
+    def test_clone_shop_and_merge_shelves(self) -> None:
+        loc = self.db.create_location("Spiżarka")
+        a1 = self.db.create_article(loc["id"], "Czekolada gorzka")
+        a2 = self.db.create_article(loc["id"], "Herbatniki")
+        a3 = self.db.create_article(loc["id"], "Mleko")
+
+        src_shop = self.db.create_shop("Sklep A")
+        sh1 = self.db.create_shelf(src_shop["id"], "Słodycze")
+        sh2 = self.db.create_shelf(src_shop["id"], "Czekolady")
+        sh3 = self.db.create_shelf(src_shop["id"], "Nabiał")
+        self.db.set_article_shelf(a1["id"], src_shop["id"], sh2["id"])
+        self.db.set_article_shelf(a2["id"], src_shop["id"], sh1["id"])
+        self.db.set_article_shelf(a3["id"], src_shop["id"], sh3["id"])
+
+        # Clone with assignments
+        cloned = self.db.clone_shop(src_shop["id"], "Sklep B", copy_assignments=True)
+        self.assertEqual(cloned["name"], "Sklep B")
+        self.assertEqual(cloned["shelves_copied"], 3)
+        self.assertEqual(cloned["assignments_copied"], 3)
+
+        # Clone without assignments
+        cloned_empty = self.db.clone_shop(src_shop["id"], "Sklep C", copy_assignments=False)
+        self.assertEqual(cloned_empty["shelves_copied"], 3)
+        self.assertEqual(cloned_empty["assignments_copied"], 0)
+
+        state = self.db.get_state()
+        cloned_shelves = [s for s in state["shelves"] if s["shop_id"] == cloned["id"]]
+        self.assertEqual([s["name"] for s in cloned_shelves], ["Słodycze", "Czekolady", "Nabiał"])
+        self.assertEqual(len(state["article_shelves"][str(cloned["id"])]), 3)
+        self.assertEqual(state["article_shelves"][str(cloned_empty["id"])], {})
+
+        # Cross-shop merge and self-merge must fail
+        with self.assertRaises(ValidationError):
+            self.db.merge_shelves(sh2["id"], sh2["id"])
+        with self.assertRaises(ValidationError):
+            self.db.merge_shelves(sh2["id"], cloned_shelves[0]["id"])
+
+        # Merge sh2 ("Czekolady") into sh1 ("Słodycze")
+        merge_res = self.db.merge_shelves(sh2["id"], sh1["id"])
+        self.assertEqual(merge_res["moved_articles"], 1)
+        self.assertEqual(merge_res["target_shelf_id"], sh1["id"])
+
+        state = self.db.get_state()
+        src_shelves = [s for s in state["shelves"] if s["shop_id"] == src_shop["id"]]
+        self.assertEqual([s["name"] for s in src_shelves], ["Słodycze", "Nabiał"])
+        self.assertEqual([s["sort_order"] for s in src_shelves], [0, 1])
+        self.assertEqual(state["article_shelves"][str(src_shop["id"])][str(a1["id"])], sh1["id"])
+        self.assertEqual(state["article_shelves"][str(src_shop["id"])][str(a2["id"])], sh1["id"])
+        self.assertEqual(state["article_shelves"][str(src_shop["id"])][str(a3["id"])], sh3["id"])
+
 
 class TestShoppingHTTPAPI(unittest.TestCase):
     def setUp(self) -> None:
@@ -441,6 +491,43 @@ class TestShoppingHTTPAPI(unittest.TestCase):
         status, _ = self._request("PATCH", f"/api/lists/{list1_id}", {"shop_id": 99999})
         self.assertEqual(status, 404)
         self.assertIsNotNone(art2["id"])
+
+    def test_clone_shop_and_merge_shelves_api(self) -> None:
+        _, loc = self._request("POST", "/api/locations", {"name": "Spiżarka"})
+        _, art1 = self._request("POST", "/api/articles", {"location_id": loc["id"], "name": "Czekolada"})
+        _, art2 = self._request("POST", "/api/articles", {"location_id": loc["id"], "name": "Wafle"})
+
+        _, shop = self._request("POST", "/api/shops", {"name": "Sklep źródłowy"})
+        _, sh1 = self._request("POST", "/api/shelves", {"shop_id": shop["id"], "name": "Słodycze"})
+        _, sh2 = self._request("POST", "/api/shelves", {"shop_id": shop["id"], "name": "Czekolady"})
+        self._request("POST", f"/api/articles/{art1['id']}/shelf", {"shop_id": shop["id"], "shelf_id": sh2["id"]})
+        self._request("POST", f"/api/articles/{art2['id']}/shelf", {"shop_id": shop["id"], "shelf_id": sh1["id"]})
+
+        status, cloned = self._request(
+            "POST",
+            f"/api/shops/{shop['id']}/clone",
+            {"name": "Lidl", "copy_assignments": True},
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(cloned["name"], "Lidl")
+        self.assertEqual(cloned["shelves_copied"], 2)
+        self.assertEqual(cloned["assignments_copied"], 2)
+
+        status, merged = self._request(
+            "POST",
+            f"/api/shelves/{sh2['id']}/merge",
+            {"target_shelf_id": sh1["id"]},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(merged["moved_articles"], 1)
+
+        status, state = self._request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(state["article_shelves"][str(shop["id"])][str(art1["id"])], sh1["id"])
+        self.assertEqual(state["article_shelves"][str(shop["id"])][str(art2["id"])], sh1["id"])
+        # Cloned shop still has its own independent 2 shelves
+        lidl_shelves = [s for s in state["shelves"] if s["shop_id"] == cloned["id"]]
+        self.assertEqual(len(lidl_shelves), 2)
 
 
 if __name__ == "__main__":

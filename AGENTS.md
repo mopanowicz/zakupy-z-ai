@@ -46,7 +46,12 @@ Podczas pracy z wybraną listą zakupów główna przestrzeń robocza prezentuje
    - Wieloliniowe pole tekstowe (`<textarea id="extra-notes">`) pozwalające dopisać rzeczy spoza katalogu domowego.
    - Automatyczny zapis (debounce + natychmiastowy zapis przy `blur`, zmianie widoczności karty oraz przed przełączeniem na inną listę) ze wskaźnikiem statusu (`Zapisano` / `Zapisywanie…` / `Błąd zapisu`).
 
-**Górny pasek** udostępnia przełączanie list zakupów (zakładki z licznikiem zaznaczonych artykułów i zmianą kolejności przez drag & drop), tworzenie nowej listy (`Nowa lista`), modal `Zarządzaj` (zmiana nazwy, kolejności ↑/↓ i usuwanie list) oraz 3-kolumnowy panel `Sklepy i półki` (`#shops-modal-backdrop`: sklepy, kolejność półek przez drag & drop i ↑/↓, przypisywanie artykułów do półek z filtrowaniem).
+**Górny pasek** udostępnia przełącznik widoku (`Lista zakupów` | `Sklepy i półki`), przełączanie list zakupów (zakładki z licznikiem zaznaczonych artykułów i zmianą kolejności przez drag & drop), tworzenie nowej listy (`Nowa lista`) oraz modal `Zarządzaj` (zmiana nazwy, kolejności ↑/↓ i usuwanie list).
+
+**Widok pełnoekranowy `Sklepy i półki`** (`#shops-workspace`, 3 kolumny):
+1. **Sklepy** (`#col-shops`): dodawanie, zmiana nazwy **inline** (przycisk edycji lub dwuklik), zmiana kolejności (drag & drop i ↑/↓), **klonowanie sklepu** (kopia półek i opcjonalnie przypisań artykułów) oraz usuwanie.
+2. **Półki w sklepie** (`#col-shelves`): dodawanie, numerowana kolejność przejścia przez sklep (drag & drop i ↑/↓), zmiana nazwy **inline**, **scalanie dwóch półek** (przeniesienie artykułów i usunięcie półki źródłowej), usuwanie oraz przyjmowanie upuszczanych artykułów (drag & drop z kolumny 3).
+3. **Artykuły na półce** (`#col-shelf-articles`): wyszukiwarka, filtry (`Wszystkie` / `Na tej półce` / `Bez półki`), checkboxy przypisywania oraz przeciąganie artykułów bezpośrednio na wybraną półkę w kolumnie 2.
 
 ## 3. Stos technologiczny i struktura plików
 
@@ -111,11 +116,13 @@ Błędy domenowe z `db.py`:
   - `PATCH /api/shops/<id>` `{ name }` → `200`
   - `DELETE /api/shops/<id>` → `204`
   - `POST /api/shops/reorder` `{ ids: number[] }` → `200`
+  - `POST /api/shops/<id>/clone` `{ name, copy_assignments?: boolean }` → `201`
 - **Półki w sklepach**:
   - `POST /api/shelves` `{ shop_id, name }` → `201`
   - `PATCH /api/shelves/<id>` `{ name }` → `200`
   - `DELETE /api/shelves/<id>` → `204`
   - `POST /api/shelves/reorder` `{ shop_id, ids: number[] }` → `200`
+  - `POST /api/shelves/<id>/merge` `{ target_shelf_id: number }` → `200`
 
 Wszystkie endpointy `reorder` wymagają przekazania dokładnego, pozbawionego duplikatów zbioru wszystkich istniejących ID w danym zakresie.
 

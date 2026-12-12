@@ -6,7 +6,7 @@ Lokalna aplikacja webowa do zarządzania listami zakupów w oparciu o lokalizacj
 
 - **Backend**: Python 3 (wyłącznie biblioteka standardowa — `http.server`, `sqlite3`, zero dodatkowych instalacji)
 - **Baza danych**: SQLite (`zakupy.db`, tworzona automatycznie przy pierwszym uruchomieniu)
-- **Frontend**: czysty HTML / CSS / JavaScript (4-kolumnowa przestrzeń robocza)
+- **Frontend**: czysty HTML / CSS / JavaScript (4-kolumnowa przestrzeń robocza `Lista zakupów` + pełnoekranowy 3-kolumnowy edytor `Sklepy i półki` z edycją inline, klonowaniem sklepów, scalaniem półek i przeciąganiem artykułów na półki)
 
 ### Model danych
 
