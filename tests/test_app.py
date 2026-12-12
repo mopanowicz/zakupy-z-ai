@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -115,6 +116,131 @@ class TestShoppingDB(unittest.TestCase):
             self.db.create_article(9999, "Chleb")
         with self.assertRaises(ValidationError):
             self.db.reorder_locations([1, 1])
+
+    def test_shops_shelves_and_article_assignments(self) -> None:
+        list1 = self.db.get_state()["lists"][0]
+        loc = self.db.create_location("Lodówka")
+        milk = self.db.create_article(loc["id"], "Mleko")
+        bread = self.db.create_article(loc["id"], "Chleb")
+
+        biedronka = self.db.create_shop("Biedronka")
+        lidl = self.db.create_shop("Lidl")
+        self.db.reorder_shops([lidl["id"], biedronka["id"]])
+
+        sh_bread = self.db.create_shelf(biedronka["id"], "Pieczywo")
+        sh_dairy = self.db.create_shelf(biedronka["id"], "Nabiał")
+        sh_lidl_dairy = self.db.create_shelf(lidl["id"], "Chłodnia")
+        self.db.reorder_shelves(biedronka["id"], [sh_dairy["id"], sh_bread["id"]])
+
+        # Assign per shop independently
+        self.db.set_article_shelf(milk["id"], biedronka["id"], sh_dairy["id"])
+        self.db.set_article_shelf(milk["id"], lidl["id"], sh_lidl_dairy["id"])
+        self.db.set_article_shelf(bread["id"], biedronka["id"], sh_bread["id"])
+
+        # Reassigning within same shop replaces previous shelf
+        self.db.set_article_shelf(bread["id"], biedronka["id"], sh_dairy["id"])
+
+        # Cross-shop shelf assignment must fail
+        with self.assertRaises(ValidationError):
+            self.db.set_article_shelf(milk["id"], biedronka["id"], sh_lidl_dairy["id"])
+
+        # Attach shop to list
+        updated_list = self.db.update_list(list1["id"], shop_id=biedronka["id"])
+        self.assertEqual(updated_list["shop_id"], biedronka["id"])
+
+        state = self.db.get_state()
+        self.assertEqual([s["id"] for s in state["shops"]], [lidl["id"], biedronka["id"]])
+        biedronka_shelves = [sh["id"] for sh in state["shelves"] if sh["shop_id"] == biedronka["id"]]
+        self.assertEqual(biedronka_shelves, [sh_dairy["id"], sh_bread["id"]])
+        self.assertEqual(
+            state["article_shelves"][str(biedronka["id"])],
+            {str(milk["id"]): sh_dairy["id"], str(bread["id"]): sh_dairy["id"]},
+        )
+        self.assertEqual(
+            state["article_shelves"][str(lidl["id"])],
+            {str(milk["id"]): sh_lidl_dairy["id"]},
+        )
+
+        # Unassign one article
+        self.db.set_article_shelf(bread["id"], biedronka["id"], None)
+        state = self.db.get_state()
+        self.assertNotIn(str(bread["id"]), state["article_shelves"][str(biedronka["id"])])
+
+        # Deleting shelf removes assignments but preserves articles
+        self.db.delete_shelf(sh_dairy["id"])
+        state = self.db.get_state()
+        self.assertEqual(state["article_shelves"][str(biedronka["id"])], {})
+        self.assertEqual(len(state["articles"]), 2)
+
+        # Deleting shop sets shopping_lists.shop_id to NULL and preserves list + articles
+        self.db.delete_shop(biedronka["id"])
+        state = self.db.get_state()
+        self.assertIsNone(state["lists"][0]["shop_id"])
+        self.assertEqual([s["id"] for s in state["shops"]], [lidl["id"]])
+        self.assertEqual(len(state["articles"]), 2)
+
+    def test_migrates_legacy_database_without_shop_id(self) -> None:
+        legacy_path = Path(self.tmpdir.name) / "legacy.db"
+        conn = sqlite3.connect(legacy_path)
+        try:
+            with conn:
+                conn.executescript(
+                    """
+                CREATE TABLE shopping_lists (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    extra_notes TEXT NOT NULL DEFAULT '',
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE locations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE articles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    location_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE CASCADE
+                );
+                CREATE TABLE list_selections (
+                    list_id INTEGER NOT NULL,
+                    article_id INTEGER NOT NULL,
+                    selected_at TEXT NOT NULL,
+                    PRIMARY KEY (list_id, article_id),
+                    FOREIGN KEY (list_id) REFERENCES shopping_lists(id) ON DELETE CASCADE,
+                    FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE
+                );
+                INSERT INTO shopping_lists (name, extra_notes, sort_order, created_at, updated_at)
+                VALUES ('Stara lista', 'Notatka', 0, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+                INSERT INTO locations (name, sort_order, created_at)
+                VALUES ('Spiżarka', 0, '2026-01-01T00:00:00+00:00');
+                INSERT INTO articles (location_id, name, sort_order, created_at)
+                VALUES (1, 'Mąka', 0, '2026-01-01T00:00:00+00:00');
+                INSERT INTO list_selections (list_id, article_id, selected_at)
+                VALUES (1, 1, '2026-01-01T00:00:00+00:00');
+                """
+                )
+        finally:
+            conn.close()
+
+        migrated = ShoppingDB(legacy_path)
+        state = migrated.get_state()
+        self.assertEqual(state["lists"][0]["name"], "Stara lista")
+        self.assertEqual(state["lists"][0]["extra_notes"], "Notatka")
+        self.assertIsNone(state["lists"][0]["shop_id"])
+        self.assertEqual(state["selections"]["1"], [1])
+
+        shop = migrated.create_shop("Lidl")
+        migrated.update_list(1, shop_id=shop["id"])
+        self.assertEqual(migrated.get_state()["lists"][0]["shop_id"], shop["id"])
+        migrated.delete_shop(shop["id"])
+        self.assertIsNone(migrated.get_state()["lists"][0]["shop_id"])
 
 
 class TestShoppingHTTPAPI(unittest.TestCase):
@@ -230,6 +356,91 @@ class TestShoppingHTTPAPI(unittest.TestCase):
 
         status, _ = self._request("GET", "/../server.py")
         self.assertIn(status, (403, 404))
+
+    def test_shops_and_shelves_api_workflow(self) -> None:
+        status, state = self._request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        list1_id = state["lists"][0]["id"]
+
+        _, loc = self._request("POST", "/api/locations", {"name": "Lodówka"})
+        _, art1 = self._request("POST", "/api/articles", {"location_id": loc["id"], "name": "Ser"})
+        _, art2 = self._request("POST", "/api/articles", {"location_id": loc["id"], "name": "Masło"})
+
+        status, shop = self._request("POST", "/api/shops", {"name": "Biedronka"})
+        self.assertEqual(status, 201)
+        status, shop2 = self._request("POST", "/api/shops", {"name": "Lidl"})
+        self.assertEqual(status, 201)
+
+        status, updated_shop = self._request("PATCH", f"/api/shops/{shop['id']}", {"name": "Biedronka Centrum"})
+        self.assertEqual(status, 200)
+        self.assertEqual(updated_shop["name"], "Biedronka Centrum")
+
+        status, _ = self._request("POST", "/api/shops/reorder", {"ids": [shop2["id"], shop["id"]]})
+        self.assertEqual(status, 200)
+
+        status, sh1 = self._request("POST", "/api/shelves", {"shop_id": shop["id"], "name": "Nabiał"})
+        self.assertEqual(status, 201)
+        status, sh2 = self._request("POST", "/api/shelves", {"shop_id": shop["id"], "name": "Pieczywo"})
+        self.assertEqual(status, 201)
+
+        status, updated_sh = self._request("PATCH", f"/api/shelves/{sh2['id']}", {"name": "Wypieki"})
+        self.assertEqual(status, 200)
+        self.assertEqual(updated_sh["name"], "Wypieki")
+
+        status, _ = self._request(
+            "POST",
+            "/api/shelves/reorder",
+            {"shop_id": shop["id"], "ids": [sh2["id"], sh1["id"]]},
+        )
+        self.assertEqual(status, 200)
+
+        status, _ = self._request(
+            "POST",
+            f"/api/articles/{art1['id']}/shelf",
+            {"shop_id": shop["id"], "shelf_id": sh1["id"]},
+        )
+        self.assertEqual(status, 200)
+
+        # Assign shop to shopping list
+        status, updated_list = self._request(
+            "PATCH",
+            f"/api/lists/{list1_id}",
+            {"shop_id": shop["id"]},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(updated_list["shop_id"], shop["id"])
+
+        status, state = self._request("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual([s["id"] for s in state["shops"]], [shop2["id"], shop["id"]])
+        self.assertEqual([sh["id"] for sh in state["shelves"]], [sh2["id"], sh1["id"]])
+        self.assertEqual(state["article_shelves"][str(shop["id"])], {str(art1["id"]): sh1["id"]})
+
+        # Unassign article and clear list shop
+        status, _ = self._request(
+            "POST",
+            f"/api/articles/{art1['id']}/shelf",
+            {"shop_id": shop["id"], "shelf_id": None},
+        )
+        self.assertEqual(status, 200)
+        status, updated_list = self._request(
+            "PATCH",
+            f"/api/lists/{list1_id}",
+            {"shop_id": None},
+        )
+        self.assertEqual(status, 200)
+        self.assertIsNone(updated_list["shop_id"])
+
+        # Delete shelf and shop
+        status, _ = self._request("DELETE", f"/api/shelves/{sh1['id']}")
+        self.assertEqual(status, 204)
+        status, _ = self._request("DELETE", f"/api/shops/{shop['id']}")
+        self.assertEqual(status, 204)
+
+        # Invalid shop_id returns 404
+        status, _ = self._request("PATCH", f"/api/lists/{list1_id}", {"shop_id": 99999})
+        self.assertEqual(status, 404)
+        self.assertIsNotNone(art2["id"])
 
 
 if __name__ == "__main__":

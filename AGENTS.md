@@ -13,14 +13,17 @@ Ten plik opisuje wymagania domenowe, architekturę, konwencje oraz zasady pracy 
   - Lista zakupowa: **Lista zakupów**.
   - Statyczne podsumowanie zaznaczonych pozycji: **Zaznaczone artykuły**.
   - Pole na dopiski spoza katalogu: **Poza listą**.
+  - Rejestr sklepów i ich alejek/półek: **Sklep / Sklepy**, **Półka / Półki**.
 - **Kod, baza danych i API (język angielski)**:
-  - `shopping_lists` / `list`, `locations` / `location`, `articles` / `article`, `list_selections` / `selections`, `extra_notes`.
+  - `shopping_lists` / `list`, `locations` / `location`, `articles` / `article`, `list_selections` / `selections`, `extra_notes`, `shops` / `shop`, `shelves` / `shelf`, `article_shelves`.
 
 ### Model danych — wspólny katalog, niezależne listy
 - Katalog **lokalizacji w domu** oraz przypisanych do nich **artykułów** jest **wspólny** dla całej aplikacji. Każdy artykuł należy do dokładnie jednej lokalizacji (`articles.location_id`).
+- Rejestr **sklepów** (`shops`) i ich uporządkowanych **półek** (`shelves`) jest również wspólny. Każdy artykuł może być przypisany do maksymalnie jednej półki w danym sklepie (`article_shelves (article_id, shop_id) -> shelf_id`).
 - Każda **lista zakupów** przechowuje niezależnie:
   - własny zbiór zaznaczonych artykułów (`list_selections`),
-  - własną treść wieloliniowego pola tekstowego (`shopping_lists.extra_notes`).
+  - własną treść wieloliniowego pola tekstowego (`shopping_lists.extra_notes`),
+  - opcjonalnie wybrany sklep (`shopping_lists.shop_id`), według którego półek sortowana jest kolumna `Zaznaczone artykuły`.
 - Świeża baza danych powinna zawierać wyłącznie jedną pustą listę startową (`Lista główna`), bez przykładowych/fikcyjnych lokalizacji ani artykułów.
 
 ## 2. Wymagania interfejsu (niezmienniki UX)
@@ -33,16 +36,17 @@ Podczas pracy z wybraną listą zakupów główna przestrzeń robocza prezentuje
 2. **Artykuły** (`#col-articles`):
    - Lista artykułów przypisanych do aktualnie wybranej lokalizacji.
    - Każdy artykuł posiada checkbox oznaczający chęć zakupu na bieżącej liście zakupów.
-   - Szybkie dodawanie artykułu do aktywnej lokalizacji, edycja (zmiana nazwy i opcjonalne przeniesienie do innej lokalizacji), usuwanie (z potwierdzeniem) oraz zmiana kolejności (drag & drop i przyciski ↑/↓).
+   - Szybkie dodawanie artykułu do aktywnej lokalizacji, edycja (zmiana nazwy, opcjonalne przeniesienie do innej lokalizacji oraz przypisanie półek w sklepach), usuwanie (z potwierdzeniem) oraz zmiana kolejności (drag & drop i przyciski ↑/↓).
 3. **Zaznaczone artykuły** (`#col-selected`):
    - **Statyczna** (tylko do odczytu) lista wszystkich zaznaczonych artykułów ze wszystkich lokalizacji na bieżącej liście zakupów.
-   - Pogrupowana według lokalizacji z zachowaniem aktualnej kolejności lokalizacji i artykułów.
-   - Nagłówek udostępnia licznik oraz przycisk `Wyczyść` (odznaczenie wszystkich artykułów na bieżącej liście po potwierdzeniu).
+   - Nagłówek udostępnia licznik, przycisk `Wyczyść` (odznaczenie wszystkich artykułów na bieżącej liście po potwierdzeniu) oraz selektor sklepu (`#select-list-shop`, zapamiętywany per lista).
+   - Gdy nie wybrano sklepu (`Bez sklepu (wg domu)`): artykuły są pogrupowane według lokalizacji w domu z zachowaniem aktualnej kolejności lokalizacji i artykułów.
+   - Gdy wybrano sklep: najpierw wyświetlane są grupy wg **półek sklepowych** w ich kolejności (`shelves.sort_order`), a poniżej separatora nieprzypisane artykuły pogrupowane wg lokalizacji w domu (tak jak dotychczas).
 4. **Poza listą** (`#col-notes`):
    - Wieloliniowe pole tekstowe (`<textarea id="extra-notes">`) pozwalające dopisać rzeczy spoza katalogu domowego.
    - Automatyczny zapis (debounce + natychmiastowy zapis przy `blur`, zmianie widoczności karty oraz przed przełączeniem na inną listę) ze wskaźnikiem statusu (`Zapisano` / `Zapisywanie…` / `Błąd zapisu`).
 
-**Górny pasek** udostępnia przełączanie list zakupów (zakładki z licznikiem zaznaczonych artykułów i zmianą kolejności przez drag & drop), tworzenie nowej listy (`Nowa lista`) oraz modal `Zarządzaj` (zmiana nazwy, kolejności ↑/↓ i usuwanie list).
+**Górny pasek** udostępnia przełączanie list zakupów (zakładki z licznikiem zaznaczonych artykułów i zmianą kolejności przez drag & drop), tworzenie nowej listy (`Nowa lista`), modal `Zarządzaj` (zmiana nazwy, kolejności ↑/↓ i usuwanie list) oraz 3-kolumnowy panel `Sklepy i półki` (`#shops-modal-backdrop`: sklepy, kolejność półek przez drag & drop i ↑/↓, przypisywanie artykułów do półek z filtrowaniem).
 
 ## 3. Stos technologiczny i struktura plików
 
@@ -68,11 +72,14 @@ Plik bazy danych `zakupy.db` (oraz ewentualne `zakupy.db-wal`, `zakupy.db-shm`) 
 
 ## 4. Schemat bazy danych (`db.py`)
 
-SQLite działa w trybie `WAL` z wymuszonym `PRAGMA foreign_keys = ON`:
-- `shopping_lists (id, name, extra_notes, sort_order, created_at, updated_at)`
+SQLite działa w trybie `WAL` z wymuszonym `PRAGMA foreign_keys = ON` (starsze bazy bez kolumny `shopping_lists.shop_id` są automatycznie i bezpiecznie migrowane w `_init_schema()`):
+- `shops (id, name, sort_order, created_at)`
+- `shelves (id, shop_id -> shops.id ON DELETE CASCADE, name, sort_order, created_at)`
+- `shopping_lists (id, name, extra_notes, shop_id -> shops.id ON DELETE SET NULL, sort_order, created_at, updated_at)`
 - `locations (id, name, sort_order, created_at)`
 - `articles (id, location_id -> locations.id ON DELETE CASCADE, name, sort_order, created_at)`
 - `list_selections (list_id -> shopping_lists.id ON DELETE CASCADE, article_id -> articles.id ON DELETE CASCADE, selected_at, PRIMARY KEY (list_id, article_id))`
+- `article_shelves (article_id -> articles.id ON DELETE CASCADE, shop_id -> shops.id ON DELETE CASCADE, shelf_id -> shelves.id ON DELETE CASCADE, PRIMARY KEY (article_id, shop_id))`
 
 Błędy domenowe z `db.py`:
 - `ValidationError` → HTTP `400 Bad Request`
@@ -80,10 +87,10 @@ Błędy domenowe z `db.py`:
 
 ## 5. Kontrakt REST API (`server.py`)
 
-- `GET /api/state` — zwraca pełny stan `{ lists, locations, articles, selections }`.
+- `GET /api/state` — zwraca pełny stan `{ lists, locations, articles, selections, shops, shelves, article_shelves }`.
 - **Listy zakupów**:
   - `POST /api/lists` `{ name }` → `201`
-  - `PATCH /api/lists/<id>` `{ name?, extra_notes? }` → `200`
+  - `PATCH /api/lists/<id>` `{ name?, extra_notes?, shop_id? }` → `200` (`shop_id` może być `number` lub `null`)
   - `DELETE /api/lists/<id>` → `204`
   - `POST /api/lists/reorder` `{ ids: number[] }` → `200`
   - `POST /api/lists/<id>/selections/toggle` `{ article_id, checked }` → `200`
@@ -98,6 +105,17 @@ Błędy domenowe z `db.py`:
   - `PATCH /api/articles/<id>` `{ name?, location_id? }` → `200`
   - `DELETE /api/articles/<id>` → `204`
   - `POST /api/articles/reorder` `{ location_id, ids: number[] }` → `200`
+  - `POST /api/articles/<id>/shelf` `{ shop_id, shelf_id }` → `200` (`shelf_id` może być `number` lub `null`)
+- **Sklepy**:
+  - `POST /api/shops` `{ name }` → `201`
+  - `PATCH /api/shops/<id>` `{ name }` → `200`
+  - `DELETE /api/shops/<id>` → `204`
+  - `POST /api/shops/reorder` `{ ids: number[] }` → `200`
+- **Półki w sklepach**:
+  - `POST /api/shelves` `{ shop_id, name }` → `201`
+  - `PATCH /api/shelves/<id>` `{ name }` → `200`
+  - `DELETE /api/shelves/<id>` → `204`
+  - `POST /api/shelves/reorder` `{ shop_id, ids: number[] }` → `200`
 
 Wszystkie endpointy `reorder` wymagają przekazania dokładnego, pozbawionego duplikatów zbioru wszystkich istniejących ID w danym zakresie.
 

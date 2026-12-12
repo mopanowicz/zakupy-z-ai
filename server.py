@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from db import NotFoundError, ShoppingDB, ValidationError
+from db import UNSET, NotFoundError, ShoppingDB, ValidationError
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_STATIC_DIR = BASE_DIR / "static"
@@ -170,6 +170,7 @@ class ShoppingRequestHandler(BaseHTTPRequestHandler):
                     list_id,
                     name=body.get("name") if "name" in body else None,
                     extra_notes=body.get("extra_notes") if "extra_notes" in body else None,
+                    shop_id=body.get("shop_id") if "shop_id" in body else UNSET,
                 )
                 self._send_json(HTTPStatus.OK, updated)
                 return
@@ -246,6 +247,70 @@ class ShoppingRequestHandler(BaseHTTPRequestHandler):
                 return
             if method == "DELETE":
                 db.delete_article(article_id)
+                self._send_empty()
+                return
+
+        m = re.fullmatch(r"/api/articles/(\d+)/shelf", path)
+        if m and method == "POST":
+            article_id = int(m.group(1))
+            body = self._read_json_body()
+            db.set_article_shelf(
+                article_id,
+                body.get("shop_id"),
+                body.get("shelf_id") if "shelf_id" in body else None,
+            )
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
+        # Shops collection
+        if path == "/api/shops" and method == "POST":
+            body = self._read_json_body()
+            created = db.create_shop(body.get("name"))
+            self._send_json(HTTPStatus.CREATED, created)
+            return
+
+        if path == "/api/shops/reorder" and method == "POST":
+            body = self._read_json_body()
+            db.reorder_shops(body.get("ids"))
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
+        m = re.fullmatch(r"/api/shops/(\d+)", path)
+        if m:
+            shop_id = int(m.group(1))
+            if method == "PATCH":
+                body = self._read_json_body()
+                updated = db.update_shop(shop_id, name=body.get("name"))
+                self._send_json(HTTPStatus.OK, updated)
+                return
+            if method == "DELETE":
+                db.delete_shop(shop_id)
+                self._send_empty()
+                return
+
+        # Shelves collection
+        if path == "/api/shelves" and method == "POST":
+            body = self._read_json_body()
+            created = db.create_shelf(body.get("shop_id"), body.get("name"))
+            self._send_json(HTTPStatus.CREATED, created)
+            return
+
+        if path == "/api/shelves/reorder" and method == "POST":
+            body = self._read_json_body()
+            db.reorder_shelves(body.get("shop_id"), body.get("ids"))
+            self._send_json(HTTPStatus.OK, {"ok": True})
+            return
+
+        m = re.fullmatch(r"/api/shelves/(\d+)", path)
+        if m:
+            shelf_id = int(m.group(1))
+            if method == "PATCH":
+                body = self._read_json_body()
+                updated = db.update_shelf(shelf_id, name=body.get("name"))
+                self._send_json(HTTPStatus.OK, updated)
+                return
+            if method == "DELETE":
+                db.delete_shelf(shelf_id)
                 self._send_empty()
                 return
 

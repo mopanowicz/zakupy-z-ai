@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+
+UNSET: Any = object()
 
 
 def _utc_now() -> str:
@@ -32,24 +37,47 @@ class ShoppingDB:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path, timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA journal_mode = WAL")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
             conn.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS shops (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS shelves (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    shop_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (shop_id) REFERENCES shops(id) ON DELETE CASCADE
+                );
+
                 CREATE TABLE IF NOT EXISTS shopping_lists (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL,
                     extra_notes TEXT NOT NULL DEFAULT '',
+                    shop_id INTEGER DEFAULT NULL,
                     sort_order INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (shop_id) REFERENCES shops(id) ON DELETE SET NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS locations (
@@ -77,6 +105,16 @@ class ShoppingDB:
                     FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE
                 );
 
+                CREATE TABLE IF NOT EXISTS article_shelves (
+                    article_id INTEGER NOT NULL,
+                    shop_id INTEGER NOT NULL,
+                    shelf_id INTEGER NOT NULL,
+                    PRIMARY KEY (article_id, shop_id),
+                    FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE,
+                    FOREIGN KEY (shop_id) REFERENCES shops(id) ON DELETE CASCADE,
+                    FOREIGN KEY (shelf_id) REFERENCES shelves(id) ON DELETE CASCADE
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_articles_location_order
                     ON articles(location_id, sort_order, id);
                 CREATE INDEX IF NOT EXISTS idx_locations_order
@@ -85,16 +123,35 @@ class ShoppingDB:
                     ON shopping_lists(sort_order, id);
                 CREATE INDEX IF NOT EXISTS idx_selections_list
                     ON list_selections(list_id);
+                CREATE INDEX IF NOT EXISTS idx_shops_order
+                    ON shops(sort_order, id);
+                CREATE INDEX IF NOT EXISTS idx_shelves_shop_order
+                    ON shelves(shop_id, sort_order, id);
+                CREATE INDEX IF NOT EXISTS idx_article_shelves_shop
+                    ON article_shelves(shop_id, shelf_id);
                 """
             )
+            # Migrate existing databases created before shop_id was added to shopping_lists.
+            list_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(shopping_lists)").fetchall()
+            }
+            if "shop_id" not in list_cols:
+                conn.execute(
+                    """
+                    ALTER TABLE shopping_lists
+                    ADD COLUMN shop_id INTEGER DEFAULT NULL REFERENCES shops(id) ON DELETE SET NULL
+                    """
+                )
+
             # Ensure a clean initial shopping list exists on first run so the workspace is immediately usable.
             row = conn.execute("SELECT COUNT(*) AS cnt FROM shopping_lists").fetchone()
             if row["cnt"] == 0:
                 now = _utc_now()
                 conn.execute(
                     """
-                    INSERT INTO shopping_lists (name, extra_notes, sort_order, created_at, updated_at)
-                    VALUES (?, '', 0, ?, ?)
+                    INSERT INTO shopping_lists (name, extra_notes, shop_id, sort_order, created_at, updated_at)
+                    VALUES (?, '', NULL, 0, ?, ?)
                     """,
                     ("Lista główna", now, now),
                 )
@@ -116,7 +173,7 @@ class ShoppingDB:
                 dict(row)
                 for row in conn.execute(
                     """
-                    SELECT id, name, extra_notes, sort_order, created_at, updated_at
+                    SELECT id, name, extra_notes, shop_id, sort_order, created_at, updated_at
                     FROM shopping_lists
                     ORDER BY sort_order ASC, id ASC
                     """
@@ -145,17 +202,52 @@ class ShoppingDB:
             selection_rows = conn.execute(
                 "SELECT list_id, article_id FROM list_selections"
             ).fetchall()
+            shops = [
+                dict(row)
+                for row in conn.execute(
+                    """
+                    SELECT id, name, sort_order, created_at
+                    FROM shops
+                    ORDER BY sort_order ASC, id ASC
+                    """
+                ).fetchall()
+            ]
+            shelves = [
+                dict(row)
+                for row in conn.execute(
+                    """
+                    SELECT id, shop_id, name, sort_order, created_at
+                    FROM shelves
+                    ORDER BY shop_id ASC, sort_order ASC, id ASC
+                    """
+                ).fetchall()
+            ]
+            article_shelf_rows = conn.execute(
+                "SELECT shop_id, article_id, shelf_id FROM article_shelves"
+            ).fetchall()
 
         selections: dict[str, list[int]] = {str(item["id"]): [] for item in lists}
         for row in selection_rows:
             key = str(row["list_id"])
             selections.setdefault(key, []).append(row["article_id"])
 
+        article_shelves: dict[str, dict[str, int]] = {
+            str(shop["id"]): {} for shop in shops
+        }
+        for row in article_shelf_rows:
+            shop_key = str(row["shop_id"])
+            article_shelves.setdefault(shop_key, {})[str(row["article_id"])] = row[
+                "shelf_id"
+            ]
+
         return {
             "lists": lists,
             "locations": locations,
             "articles": articles,
             "selections": selections,
+            "shops": shops,
+            "shelves": shelves,
+            "article_shelves": article_shelves,
         }
 
     # --- Shopping Lists ---
@@ -169,14 +261,14 @@ class ShoppingDB:
             ).fetchone()[0]
             cur = conn.execute(
                 """
-                INSERT INTO shopping_lists (name, extra_notes, sort_order, created_at, updated_at)
-                VALUES (?, '', ?, ?, ?)
+                INSERT INTO shopping_lists (name, extra_notes, shop_id, sort_order, created_at, updated_at)
+                VALUES (?, '', NULL, ?, ?, ?)
                 """,
                 (cleaned, next_order, now, now),
             )
             row = conn.execute(
                 """
-                SELECT id, name, extra_notes, sort_order, created_at, updated_at
+                SELECT id, name, extra_notes, shop_id, sort_order, created_at, updated_at
                 FROM shopping_lists WHERE id = ?
                 """,
                 (cur.lastrowid,),
@@ -184,7 +276,12 @@ class ShoppingDB:
         return dict(row)
 
     def update_list(
-        self, list_id: int, *, name: Any = None, extra_notes: Any = None
+        self,
+        list_id: int,
+        *,
+        name: Any = None,
+        extra_notes: Any = None,
+        shop_id: Any = UNSET,
     ) -> dict[str, Any]:
         updates: list[str] = []
         params: list[Any] = []
@@ -200,14 +297,26 @@ class ShoppingDB:
             updates.append("extra_notes = ?")
             params.append(extra_notes)
 
-        if not updates:
-            raise ValidationError("Brak pól do aktualizacji.")
-
-        updates.append("updated_at = ?")
-        params.append(_utc_now())
-        params.append(list_id)
-
         with self._connect() as conn:
+            if shop_id is not UNSET:
+                if shop_id is not None:
+                    if not isinstance(shop_id, int) or isinstance(shop_id, bool):
+                        raise ValidationError("Nieprawidłowy identyfikator sklepu.")
+                    shop_exists = conn.execute(
+                        "SELECT 1 FROM shops WHERE id = ?", (shop_id,)
+                    ).fetchone()
+                    if not shop_exists:
+                        raise NotFoundError("Nie znaleziono wskazanego sklepu.")
+                updates.append("shop_id = ?")
+                params.append(shop_id)
+
+            if not updates:
+                raise ValidationError("Brak pól do aktualizacji.")
+
+            updates.append("updated_at = ?")
+            params.append(_utc_now())
+            params.append(list_id)
+
             cur = conn.execute(
                 f"UPDATE shopping_lists SET {', '.join(updates)} WHERE id = ?",
                 params,
@@ -216,7 +325,7 @@ class ShoppingDB:
                 raise NotFoundError("Nie znaleziono wskazanej listy zakupów.")
             row = conn.execute(
                 """
-                SELECT id, name, extra_notes, sort_order, created_at, updated_at
+                SELECT id, name, extra_notes, shop_id, sort_order, created_at, updated_at
                 FROM shopping_lists WHERE id = ?
                 """,
                 (list_id,),
@@ -463,6 +572,188 @@ class ShoppingDB:
                 conn.execute(
                     "UPDATE articles SET sort_order = ? WHERE id = ? AND location_id = ?",
                     (idx, article_id, location_id),
+                )
+
+    # --- Shops ---
+
+    def create_shop(self, name: Any) -> dict[str, Any]:
+        cleaned = self._clean_name(name, "Nazwa sklepu")
+        now = _utc_now()
+        with self._connect() as conn:
+            next_order = conn.execute(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM shops"
+            ).fetchone()[0]
+            cur = conn.execute(
+                """
+                INSERT INTO shops (name, sort_order, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (cleaned, next_order, now),
+            )
+            row = conn.execute(
+                "SELECT id, name, sort_order, created_at FROM shops WHERE id = ?",
+                (cur.lastrowid,),
+            ).fetchone()
+        return dict(row)
+
+    def update_shop(self, shop_id: int, *, name: Any) -> dict[str, Any]:
+        cleaned = self._clean_name(name, "Nazwa sklepu")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE shops SET name = ? WHERE id = ?",
+                (cleaned, shop_id),
+            )
+            if cur.rowcount == 0:
+                raise NotFoundError("Nie znaleziono wskazanego sklepu.")
+            row = conn.execute(
+                "SELECT id, name, sort_order, created_at FROM shops WHERE id = ?",
+                (shop_id,),
+            ).fetchone()
+        return dict(row)
+
+    def delete_shop(self, shop_id: int) -> None:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM shops WHERE id = ?", (shop_id,))
+            if cur.rowcount == 0:
+                raise NotFoundError("Nie znaleziono wskazanego sklepu.")
+
+    def reorder_shops(self, ids: Any) -> None:
+        ordered_ids = self._validate_id_list(ids, "ids")
+        with self._connect() as conn:
+            existing = {
+                row["id"] for row in conn.execute("SELECT id FROM shops").fetchall()
+            }
+            self._ensure_exact_ids(ordered_ids, existing, "sklepów")
+            for idx, shop_id in enumerate(ordered_ids):
+                conn.execute(
+                    "UPDATE shops SET sort_order = ? WHERE id = ?",
+                    (idx, shop_id),
+                )
+
+    # --- Shelves ---
+
+    def create_shelf(self, shop_id: Any, name: Any) -> dict[str, Any]:
+        if not isinstance(shop_id, int) or isinstance(shop_id, bool):
+            raise ValidationError("Nieprawidłowy identyfikator sklepu.")
+        cleaned = self._clean_name(name, "Nazwa półki")
+        now = _utc_now()
+        with self._connect() as conn:
+            shop_exists = conn.execute(
+                "SELECT 1 FROM shops WHERE id = ?", (shop_id,)
+            ).fetchone()
+            if not shop_exists:
+                raise NotFoundError("Nie znaleziono wskazanego sklepu.")
+
+            next_order = conn.execute(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM shelves WHERE shop_id = ?",
+                (shop_id,),
+            ).fetchone()[0]
+            cur = conn.execute(
+                """
+                INSERT INTO shelves (shop_id, name, sort_order, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (shop_id, cleaned, next_order, now),
+            )
+            row = conn.execute(
+                """
+                SELECT id, shop_id, name, sort_order, created_at
+                FROM shelves WHERE id = ?
+                """,
+                (cur.lastrowid,),
+            ).fetchone()
+        return dict(row)
+
+    def update_shelf(self, shelf_id: int, *, name: Any) -> dict[str, Any]:
+        cleaned = self._clean_name(name, "Nazwa półki")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE shelves SET name = ? WHERE id = ?",
+                (cleaned, shelf_id),
+            )
+            if cur.rowcount == 0:
+                raise NotFoundError("Nie znaleziono wskazanej półki.")
+            row = conn.execute(
+                """
+                SELECT id, shop_id, name, sort_order, created_at
+                FROM shelves WHERE id = ?
+                """,
+                (shelf_id,),
+            ).fetchone()
+        return dict(row)
+
+    def delete_shelf(self, shelf_id: int) -> None:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM shelves WHERE id = ?", (shelf_id,))
+            if cur.rowcount == 0:
+                raise NotFoundError("Nie znaleziono wskazanej półki.")
+
+    def reorder_shelves(self, shop_id: Any, ids: Any) -> None:
+        if not isinstance(shop_id, int) or isinstance(shop_id, bool):
+            raise ValidationError("Nieprawidłowy identyfikator sklepu.")
+        ordered_ids = self._validate_id_list(ids, "ids")
+        with self._connect() as conn:
+            shop_exists = conn.execute(
+                "SELECT 1 FROM shops WHERE id = ?", (shop_id,)
+            ).fetchone()
+            if not shop_exists:
+                raise NotFoundError("Nie znaleziono wskazanego sklepu.")
+            existing = {
+                row["id"]
+                for row in conn.execute(
+                    "SELECT id FROM shelves WHERE shop_id = ?", (shop_id,)
+                ).fetchall()
+            }
+            self._ensure_exact_ids(ordered_ids, existing, "półek w sklepie")
+            for idx, shelf_id in enumerate(ordered_ids):
+                conn.execute(
+                    "UPDATE shelves SET sort_order = ? WHERE id = ? AND shop_id = ?",
+                    (idx, shelf_id, shop_id),
+                )
+
+    def set_article_shelf(
+        self, article_id: int, shop_id: Any, shelf_id: Any
+    ) -> None:
+        if not isinstance(shop_id, int) or isinstance(shop_id, bool):
+            raise ValidationError("Nieprawidłowy identyfikator sklepu.")
+        if shelf_id is not None and (
+            not isinstance(shelf_id, int) or isinstance(shelf_id, bool)
+        ):
+            raise ValidationError("Nieprawidłowy identyfikator półki.")
+
+        with self._connect() as conn:
+            article_exists = conn.execute(
+                "SELECT 1 FROM articles WHERE id = ?", (article_id,)
+            ).fetchone()
+            if not article_exists:
+                raise NotFoundError("Nie znaleziono wskazanego artykułu.")
+
+            shop_exists = conn.execute(
+                "SELECT 1 FROM shops WHERE id = ?", (shop_id,)
+            ).fetchone()
+            if not shop_exists:
+                raise NotFoundError("Nie znaleziono wskazanego sklepu.")
+
+            if shelf_id is None:
+                conn.execute(
+                    "DELETE FROM article_shelves WHERE article_id = ? AND shop_id = ?",
+                    (article_id, shop_id),
+                )
+            else:
+                shelf_row = conn.execute(
+                    "SELECT shop_id FROM shelves WHERE id = ?", (shelf_id,)
+                ).fetchone()
+                if not shelf_row:
+                    raise NotFoundError("Nie znaleziono wskazanej półki.")
+                if shelf_row["shop_id"] != shop_id:
+                    raise ValidationError("Wybrana półka nie należy do wskazanego sklepu.")
+                conn.execute(
+                    """
+                    INSERT INTO article_shelves (article_id, shop_id, shelf_id)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(article_id, shop_id) DO UPDATE SET shelf_id = excluded.shelf_id
+                    """,
+                    (article_id, shop_id, shelf_id),
                 )
 
     @staticmethod
