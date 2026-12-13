@@ -33,6 +33,16 @@ Opcjonalne parametry:
 python3 server.py --host 127.0.0.1 --port 8080 --db moja_baza.db
 ```
 
+### Tworzenie pustej bazy
+
+Pusta baza danych jest tworzona automatycznie na żądanie przy pierwszym uruchomieniu aplikacji z wybraną ścieżką `--db`. Zawiera ona tylko jedną pustą listę `Lista główna`; nie przechowuje przykładowych lokalizacji, artykułów ani sklepów.
+
+```bash
+python3 server.py --db zakupy-zero.db
+```
+
+Pliki baz SQLite są stanem lokalnym i nie powinny być commitowane do Git. Zamiast trzymać pustą bazę w repozytorium, należy tworzyć ją automatycznie na żądanie.
+
 ## Testy
 
 ```bash
