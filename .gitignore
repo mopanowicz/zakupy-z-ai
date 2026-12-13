@@ -1,5 +1,6 @@
 .env.import
 __pycache__/
 *.py[cod]
+zakupy.db
 zakupy.db-wal
 zakupy.db-shm
